@@ -258,6 +258,7 @@ final class DesktopWallpaperManager {
             windows.values.forEach { $0.close() }
             windows = createdWindows
             pendingSpineLoadID = nil
+            SpineAtlasUpscaler.removeTemporaryFiles(keeping: displayAtlasURL)
             createdWindows.values.forEach { $0.orderFrontRegardless() }
         } catch {
             guard pendingSpineLoadID == requestID else { return }

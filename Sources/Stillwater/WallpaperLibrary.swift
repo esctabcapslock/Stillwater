@@ -252,6 +252,7 @@ final class WallpaperLibrary: ObservableObject {
         guard !didStart else { return }
         didStart = true
         observeUpscaleModelRemoval()
+        SpineAtlasUpscaler.removeTemporaryFiles()
         if let captureDirectory = Self.batchCaptureDirectoryFromArguments() {
             let sampleDirectories = Self.batchCaptureSampleDirectoriesFromArguments()
             Task { @MainActor [weak self] in
@@ -759,11 +760,6 @@ final class WallpaperLibrary: ObservableObject {
         spineUpscaleMode = mode
         UserDefaults.standard.set(mode.rawValue, forKey: SpineRenderingSettings.upscaleModeKey)
         refreshSpineRendering()
-    }
-
-    func clearSpineAtlasCache() {
-        SpineAtlasUpscaler.clearCache()
-        objectWillChange.send()
     }
 
     /// Rebuilds cached previews and the desktop wallpaper so new rendering options take effect.

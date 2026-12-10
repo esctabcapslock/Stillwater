@@ -71,8 +71,6 @@ struct SettingsView: View {
 private struct SpineSettingsView: View {
     @ObservedObject var library: WallpaperLibrary
     @ObservedObject private var modelStore = UpscaleModelStore.shared
-    @State private var cacheSize = SpineAtlasUpscaler.cacheSizeDescription()
-    private let refreshTimer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
         Form {
@@ -98,23 +96,13 @@ private struct SpineSettingsView: View {
                     }
                 }
                 Text(
-                    "Resizes atlas pages once and caches them. Sharper on large displays. "
+                    "Resizes atlas pages each time the wallpaper is applied and keeps nothing between launches. "
+                        + "Sharper on large displays; larger factors take longer to apply. "
                         + "2x uses about 4x the texture memory and 4x uses about 16x, so prefer 2x unless needed. "
                         + "Models always render at 4x."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                HStack {
-                    Text("Cache: \(cacheSize)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Clear Cache") {
-                        library.clearSpineAtlasCache()
-                        cacheSize = SpineAtlasUpscaler.cacheSizeDescription()
-                    }
-                    .controlSize(.small)
-                }
             }
             Section("Upscaling models") {
                 ForEach(UpscaleModelCatalog.models) { model in
@@ -131,7 +119,6 @@ private struct SpineSettingsView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .onReceive(refreshTimer) { _ in cacheSize = SpineAtlasUpscaler.cacheSizeDescription() }
         .formStyle(.grouped)
         .padding()
     }

@@ -1,5 +1,4 @@
 import Accelerate
-import CryptoKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -154,15 +153,29 @@ struct PremultipliedImage {
     }
 }
 
-/// Creates cached upscaled copies of Spine atlas pages.
+/// Creates temporary upscaled copies of Spine atlas pages.
 ///
 /// The rewritten atlas keeps the same normalized UVs because `size`, `bounds`, and `offsets`
 /// are all multiplied by the same factor, so the skeleton renders at the same size with more texels per unit.
 enum SpineAtlasUpscaler {
-    /// Serializes cache writes so concurrent loads of the same atlas do the work once.
+    /// Runs one upscale at a time because each page needs several hundred megabytes of working memory.
     private static let lock = NSLock()
-    /// Upper bound for the on-disk cache; older entries are removed first.
-    private static let maximumCacheBytes = 1_000_000_000
+
+    /// Upscaled pages live here only while a desktop window uses them; nothing is cached across launches.
+    private static var temporaryRoot: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("Stillwater-Upscale", isDirectory: true)
+    }
+
+    /// Deletes upscaled pages that are no longer in use. Pass the atlas that is still displayed to keep it.
+    static func removeTemporaryFiles(keeping atlasURL: URL? = nil) {
+        let keep = atlasURL?.deletingLastPathComponent().standardizedFileURL
+        let entries = (try? FileManager.default.contentsOfDirectory(
+            at: temporaryRoot, includingPropertiesForKeys: nil
+        )) ?? []
+        for entry in entries where entry.standardizedFileURL != keep {
+            try? FileManager.default.removeItem(at: entry)
+        }
+    }
 
     /// Returns the atlas to load for the current settings, upscaling off the main actor when enabled.
     static func resolvedAtlasURL(_ atlasURL: URL) async -> URL {
@@ -183,24 +196,6 @@ enum SpineAtlasUpscaler {
         }
     }
 
-    static func cacheSizeDescription() -> String {
-        var total = 0
-        let files = FileManager.default.enumerator(at: cacheRoot, includingPropertiesForKeys: [.fileSizeKey])
-        for case let url as URL in files ?? NSEnumerator() {
-            total += (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        }
-        return ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .file)
-    }
-
-    static func clearCache() {
-        try? FileManager.default.removeItem(at: cacheRoot)
-    }
-
-    private static var cacheRoot: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Stillwater/AtlasUpscale", isDirectory: true)
-    }
-
     private static func makeUpscaledAtlas(for atlasURL: URL, mode: SpineUpscaleMode) throws -> URL {
         lock.lock()
         defer { lock.unlock() }
@@ -211,16 +206,8 @@ enum SpineAtlasUpscaler {
         let pageNames = pageNames(in: atlasText)
         guard !pageNames.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
 
-        let pageURLs = pageNames.map { sourceDirectory.appendingPathComponent($0) }
-        let directory = cacheRoot.appendingPathComponent(
-            cacheKey(mode: mode, atlasURL: atlasURL, pageURLs: pageURLs), isDirectory: true
-        )
+        let directory = temporaryRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let outputAtlas = directory.appendingPathComponent(atlasURL.lastPathComponent)
-        if FileManager.default.fileExists(atPath: outputAtlas.path) {
-            // Mark as recently used so eviction removes the least recently used entries first.
-            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: directory.path)
-            return outputAtlas
-        }
 
         var tileUpscaler: CoreMLTileUpscaler?
         if case let .model(id) = mode {
@@ -230,67 +217,20 @@ enum SpineAtlasUpscaler {
             tileUpscaler = try CoreMLTileUpscaler(compiledModelURL: compiled, inputSize: model.inputSize)
         }
 
-        let partial = directory.deletingLastPathComponent()
-            .appendingPathComponent(directory.lastPathComponent + ".partial", isDirectory: true)
-        try? FileManager.default.removeItem(at: partial)
-        try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: true)
-        for name in pageNames {
-            let page = try PremultipliedImage.load(from: sourceDirectory.appendingPathComponent(name))
-            var result = try page.lanczos(factor: mode.factor)
-            try tileUpscaler?.refine(result: &result, from: page)
-            try result.writePNG(to: partial.appendingPathComponent(name))
-        }
-        try rewrite(atlasText, factor: mode.factor).write(
-            to: partial.appendingPathComponent(atlasURL.lastPathComponent), atomically: true, encoding: .utf8
-        )
-        try? FileManager.default.removeItem(at: directory)
-        try FileManager.default.moveItem(at: partial, to: directory)
-        evictOldEntries(keeping: directory)
-        return outputAtlas
-    }
-
-    /// Removes least recently used cache entries until the cache fits within `maximumCacheBytes`.
-    private static func evictOldEntries(keeping current: URL) {
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .isDirectoryKey]
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: cacheRoot, includingPropertiesForKeys: keys
-        ) else { return }
-        let sized = entries.map { entry -> CacheEntry in
-            let date = (try? entry.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast
-            return CacheEntry(url: entry, date: date, bytes: directorySize(entry))
-        }.sorted { $0.date > $1.date }
-        var total = 0
-        for item in sized {
-            total += item.bytes
-            if total > maximumCacheBytes, item.url != current {
-                try? FileManager.default.removeItem(at: item.url)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        do {
+            for name in pageNames {
+                let page = try PremultipliedImage.load(from: sourceDirectory.appendingPathComponent(name))
+                var result = try page.lanczos(factor: mode.factor)
+                try tileUpscaler?.refine(result: &result, from: page)
+                try result.writePNG(to: directory.appendingPathComponent(name))
             }
+            try rewrite(atlasText, factor: mode.factor).write(to: outputAtlas, atomically: true, encoding: .utf8)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
         }
-    }
-
-    private struct CacheEntry {
-        let url: URL
-        let date: Date
-        let bytes: Int
-    }
-
-    private static func directorySize(_ url: URL) -> Int {
-        var total = 0
-        let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey])
-        for case let file as URL in files ?? NSEnumerator() {
-            total += (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        }
-        return total
-    }
-
-    private static func cacheKey(mode: SpineUpscaleMode, atlasURL: URL, pageURLs: [URL]) -> String {
-        var parts = ["v3", mode.rawValue, atlasURL.path]
-        for url in [atlasURL] + pageURLs {
-            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-            parts.append("\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)/\(values?.fileSize ?? 0)")
-        }
-        let digest = SHA256.hash(data: Data(parts.joined(separator: "|").utf8))
-        return digest.prefix(12).map { String(format: "%02x", $0) }.joined()
+        return outputAtlas
     }
 
     /// Page names are the unindented lines without a colon that start a block.

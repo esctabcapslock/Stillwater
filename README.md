@@ -79,5 +79,5 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ### Skeleton and texture data
 
 Spine skeletons, atlases, and textures that users import are the property of their respective owners and are not
-part of this repository. Upscaled copies are cached locally for personal use only
-(`~/Library/Caches/Stillwater/AtlasUpscale`) and can be removed from Settings > Spine.
+part of this repository. Upscaled copies are written to a temporary folder only while a desktop window uses them
+and are deleted afterwards; nothing is cached across launches.
