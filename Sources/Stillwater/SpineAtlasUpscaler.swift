@@ -229,7 +229,11 @@ enum SpineAtlasUpscaler {
             guard let model = UpscaleModelCatalog.model(id: id),
                   let compiled = UpscaleModelStore.compiledModelURL(for: id)
             else { throw CocoaError(.fileNoSuchFile) }
-            tileUpscaler = try CoreMLTileUpscaler(compiledModelURL: compiled, inputSize: model.inputSize)
+            tileUpscaler = try CoreMLTileUpscaler(
+                compiledModelURL: compiled,
+                inputSize: model.inputSize,
+                computeUnits: SpineRenderingSettings.upscaleComputeUnits.mlComputeUnits
+            )
         }
 
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -176,6 +176,7 @@ final class WallpaperLibrary: ObservableObject {
     @Published private(set) var spineAntialiasingEnabled = SpineRenderingSettings.antialiasingEnabled
     @Published private(set) var spineUpscaleMode = SpineRenderingSettings.upscaleMode
     @Published private(set) var spineUpscaleStatus = SpineUpscaleStatus.off
+    @Published private(set) var spineUpscaleComputeUnits = SpineRenderingSettings.upscaleComputeUnits
     @Published var errorMessage: String?
 
     private let storageURL: URL
@@ -757,6 +758,13 @@ final class WallpaperLibrary: ObservableObject {
         spineAntialiasingEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: SpineRenderingSettings.antialiasingKey)
         refreshSpineRendering()
+    }
+
+    func setSpineUpscaleComputeUnits(_ units: SpineUpscaleComputeUnits) {
+        guard spineUpscaleComputeUnits != units else { return }
+        spineUpscaleComputeUnits = units
+        UserDefaults.standard.set(units.rawValue, forKey: SpineRenderingSettings.computeUnitsKey)
+        if case .model = spineUpscaleMode { refreshSpineRendering() }
     }
 
     func setSpineUpscaleMode(_ mode: SpineUpscaleMode) {

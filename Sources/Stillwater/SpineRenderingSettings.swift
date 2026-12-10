@@ -1,3 +1,4 @@
+import CoreML
 import Metal
 import SwiftUI
 
@@ -5,6 +6,7 @@ import SwiftUI
 enum SpineRenderingSettings {
     static let antialiasingKey = "Stillwater.spineAntialiasing"
     static let upscaleModeKey = "Stillwater.spineUpscaleMode"
+    static let computeUnitsKey = "Stillwater.spineUpscaleComputeUnits"
 
     static var antialiasingEnabled: Bool {
         UserDefaults.standard.bool(forKey: antialiasingKey)
@@ -12,6 +14,11 @@ enum SpineRenderingSettings {
 
     static var upscaleMode: SpineUpscaleMode {
         SpineUpscaleMode(rawValue: UserDefaults.standard.string(forKey: upscaleModeKey) ?? "") ?? .off
+    }
+
+    static var upscaleComputeUnits: SpineUpscaleComputeUnits {
+        SpineUpscaleComputeUnits(rawValue: UserDefaults.standard.string(forKey: computeUnitsKey) ?? "")
+            ?? .neuralEngine
     }
 
     /// The MSAA sample count to request, or 1 when anti-aliasing is off or unsupported.
@@ -52,6 +59,34 @@ enum SpineUpscaleMode: Hashable {
         case .off: 1
         case let .lanczos(factor): factor
         case .model: CoreMLTileUpscaler.scale
+        }
+    }
+}
+
+/// Which processors Core ML may use for model upscaling.
+enum SpineUpscaleComputeUnits: String, CaseIterable, Identifiable {
+    case cpu
+    case gpu
+    case neuralEngine
+    case automatic
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .cpu: "CPU"
+        case .gpu: "GPU"
+        case .neuralEngine: "Neural Engine"
+        case .automatic: "Automatic (all)"
+        }
+    }
+
+    var mlComputeUnits: MLComputeUnits {
+        switch self {
+        case .cpu: .cpuOnly
+        case .gpu: .cpuAndGPU
+        case .neuralEngine: .cpuAndNeuralEngine
+        case .automatic: .all
         }
     }
 }
@@ -146,6 +181,12 @@ private struct SpineSettingsView: View {
                         Text("\(model.name) (4x)").tag(SpineUpscaleMode.model(model.id))
                     }
                 }
+                Picker("Model processor", selection: Binding(
+                    get: { library.spineUpscaleComputeUnits },
+                    set: { library.setSpineUpscaleComputeUnits($0) }
+                )) {
+                    ForEach(SpineUpscaleComputeUnits.allCases) { Text($0.displayName).tag($0) }
+                }
                 SpineUpscaleStatusLabel(status: library.spineUpscaleStatus)
                 Text(
                     "Resizes atlas pages each time the wallpaper is applied and keeps nothing between launches. "
@@ -161,7 +202,8 @@ private struct SpineSettingsView: View {
                     UpscaleModelRow(model: model, store: modelStore)
                 }
                 Text(
-                    "Models run on the Neural Engine. Files are downloaded once and checked against a fixed hash. "
+                    "Models run on the processor chosen above (Neural Engine by default). "
+                        + "Files are downloaded once and checked against a fixed hash. "
                         + "Each model keeps its license text beside the files; see the Licenses section of README.md."
                 )
                 .font(.caption)

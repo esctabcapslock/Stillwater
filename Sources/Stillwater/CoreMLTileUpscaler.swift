@@ -16,9 +16,9 @@ final class CoreMLTileUpscaler {
     private let inputSize: Int
     private let usesImageIO: Bool
 
-    init(compiledModelURL: URL, inputSize: Int) throws {
+    init(compiledModelURL: URL, inputSize: Int, computeUnits: MLComputeUnits) throws {
         let configuration = MLModelConfiguration()
-        configuration.computeUnits = .cpuAndNeuralEngine
+        configuration.computeUnits = computeUnits
         model = try MLModel(contentsOf: compiledModelURL, configuration: configuration)
         guard let input = model.modelDescription.inputDescriptionsByName.first,
               let output = model.modelDescription.outputDescriptionsByName.first
