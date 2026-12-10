@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Foundation
 import UniformTypeIdentifiers
 
@@ -600,7 +601,20 @@ final class WallpaperLibrary: ObservableObject {
     }
 
     private func addVideos(_ urls: [URL]) {
+        let playableTypes = Set(AVURLAsset.audiovisualTypes().map(\.rawValue))
+        var unsupported: [String] = []
+        defer {
+            if !unsupported.isEmpty {
+                errorMessage = "macOS cannot play \(unsupported.joined(separator: ", ")). "
+                    + "Convert to MP4 (H.264 or HEVC) and add it again."
+            }
+        }
         for url in urls {
+            guard UTType(filenameExtension: url.pathExtension).map({ playableTypes.contains($0.identifier) }) ?? false
+            else {
+                unsupported.append(url.lastPathComponent)
+                continue
+            }
             do {
                 let wallpaper = try Wallpaper(url: url)
                 guard !wallpapers.contains(where: { existing in
