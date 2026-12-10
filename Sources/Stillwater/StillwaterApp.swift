@@ -17,7 +17,7 @@ struct StillwaterApp: App {
                     library.startIfNeeded()
                 }
         }
-        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Import Wallpaper…") {

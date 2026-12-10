@@ -4,25 +4,27 @@ import SwiftUI
 struct LibraryView: View {
     @ObservedObject var library: WallpaperLibrary
 
-    private let columns = [GridItem(.adaptive(minimum: 190), spacing: 14)]
+    private let columns = [GridItem(.adaptive(minimum: 240), spacing: 20)]
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
+        Group {
             if library.wallpapers.isEmpty {
                 emptyState
             } else {
                 ScrollView {
-                    LazyVGrid(columns: columns, spacing: 14) {
+                    LazyVGrid(columns: columns, spacing: 20) {
                         ForEach(library.wallpapers) { wallpaper in
                             tile(for: wallpaper)
                         }
                     }
-                    .padding(22)
+                    .padding(24)
                 }
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .safeAreaInset(edge: .bottom, spacing: 0) { statusBar }
+        .toolbar { toolbarContent }
+        .navigationTitle("Stillwater")
         .alert("Something went wrong", isPresented: Binding(
             get: { library.errorMessage != nil },
             set: { if !$0 { library.errorMessage = nil } }
@@ -33,69 +35,35 @@ struct LibraryView: View {
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Stillwater")
-                        .font(.system(size: 24, weight: .semibold, design: .rounded))
-                    Text("Your desktop, in motion")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .lineLimit(1)
-                Spacer(minLength: 16)
-                Button {
-                    library.importSpine()
-                } label: {
-                    Label("Import Spine", systemImage: "figure.arms.open")
-                }
-                .buttonStyle(.bordered)
-                Button {
-                    library.importWallpaper()
-                } label: {
-                    Label("Import Video", systemImage: "plus")
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.accentColor)
-            }
-            HStack(spacing: 8) {
-                toolButtons
-                Spacer(minLength: 8)
-                statusViews
-            }
-        }
-        .lineLimit(1)
-        .padding(.horizontal, 24)
-        .padding(.vertical, 16)
-        .background(.bar)
-    }
-
-    private var toolButtons: some View {
-        HStack(spacing: 8) {
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItemGroup(placement: .automatic) {
             Button {
                 library.setSpineInteractionEnabled(!library.spineInteractionEnabled)
             } label: {
-                Label(
-                    "Interact: \(library.spineInteractionEnabled ? "On" : "Off")",
-                    systemImage: library.spineInteractionEnabled ? "hand.draw.fill" : "hand.draw"
-                )
+                Label("Interact", systemImage: library.spineInteractionEnabled ? "hand.draw.fill" : "hand.draw")
+                    .foregroundStyle(library.spineInteractionEnabled ? Color.accentColor : Color.primary)
             }
-            .buttonStyle(.bordered)
-            .tint(library.spineInteractionEnabled ? .green : .secondary)
-            .help("Click and hold on the Finder desktop, then drag to move the Spine IK target.")
+            .help(
+                library.spineInteractionEnabled
+                    ? "Interaction is on. Click and hold on the desktop, then drag to move the Spine target."
+                    : "Turn on desktop interaction for Spine wallpapers."
+            )
             Button {
                 library.setSpineDebugMode(!library.spineDebugMode)
             } label: {
-                Label(
-                    "Debug: \(library.spineDebugMode ? "On" : "Off")",
-                    systemImage: library.spineDebugMode ? "viewfinder" : "viewfinder.circle"
-                )
+                Label("Debug", systemImage: library.spineDebugMode ? "viewfinder.circle.fill" : "viewfinder.circle")
+                    .foregroundStyle(library.spineDebugMode ? Color.orange : Color.primary)
             }
             .id(library.spineDebugMode)
-            .buttonStyle(.bordered)
-            .tint(library.spineDebugMode ? .orange : .secondary)
             .help("Show Spine collider outlines and tracking targets.")
+            Button {
+                library.exportDebugCapture()
+            } label: {
+                Label("Export Capture", systemImage: "camera")
+            }
+            .disabled(library.activeWallpaperID == nil)
+            .help("Save a full-size PNG of the active Spine wallpaper, including debug overlays.")
             Button {
                 // macOS 14 renamed the selector from showPreferencesWindow:.
                 if !NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) {
@@ -104,34 +72,42 @@ struct LibraryView: View {
             } label: {
                 Label("Settings", systemImage: "gearshape")
             }
-            .buttonStyle(.bordered)
-            .help("Open Spine rendering settings.")
-            Button {
-                library.exportDebugCapture()
-            } label: {
-                Label("Export Capture", systemImage: "camera")
-            }
-            .buttonStyle(.bordered)
-            .disabled(library.activeWallpaperID == nil)
-            .help("Save a full-size PNG of the active Spine preview, including debug overlays.")
+            .help("Open settings.")
         }
-        .fixedSize()
+        ToolbarItem(placement: .primaryAction) {
+            Menu {
+                Button("Import Spine…", systemImage: "figure.arms.open") { library.importSpine() }
+                Button("Import Video…", systemImage: "film") { library.importWallpaper() }
+            } label: {
+                Label("Import", systemImage: "plus")
+            }
+            .help("Add a wallpaper to the library.")
+        }
     }
 
-    private var statusViews: some View {
-        HStack(spacing: 12) {
-            SpineUpscaleStatusLabel(status: library.spineUpscaleStatus)
-            if library.spineInteractionEnabled {
-                Label(
-                    library.isSpineDragging ? "Drag detected" : "Hold and drag on desktop",
-                    systemImage: library.isSpineDragging ? "hand.draw.fill" : "hand.draw"
-                )
-                .font(.caption)
-                .foregroundStyle(Color.accentColor)
+    /// A slim status strip that only appears while there is something to report.
+    @ViewBuilder
+    private var statusBar: some View {
+        let showsUpscale = library.spineUpscaleStatus != .off
+        if showsUpscale || library.spineInteractionEnabled {
+            HStack(spacing: 16) {
+                SpineUpscaleStatusLabel(status: library.spineUpscaleStatus)
+                Spacer()
+                if library.spineInteractionEnabled {
+                    Label(
+                        library.isSpineDragging ? "Dragging" : "Hold and drag on the desktop",
+                        systemImage: library.isSpineDragging ? "hand.draw.fill" : "hand.draw"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
             }
+            .lineLimit(1)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+            .background(.bar)
+            .overlay(alignment: .top) { Divider() }
         }
-        .lineLimit(1)
-        .truncationMode(.tail)
     }
 
     private func tile(for wallpaper: Wallpaper) -> WallpaperTile {
@@ -174,19 +150,23 @@ struct LibraryView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "play.rectangle")
-                .font(.system(size: 38, weight: .light))
-                .foregroundStyle(.secondary)
-            Text("No wallpapers yet")
-                .font(.title3.weight(.medium))
-            Text("Import a video to set it as your animated desktop background.")
-                .font(.subheadline)
+        VStack(spacing: 10) {
+            Image(systemName: "photo.on.rectangle.angled")
+                .font(.system(size: 44, weight: .light))
+                .foregroundStyle(.tertiary)
+                .padding(.bottom, 4)
+            Text("No Wallpapers")
+                .font(.title2.weight(.semibold))
+            Text("Import a Spine character or a video to animate your desktop.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Button("Choose a Video…") { library.importWallpaper() }
-                .buttonStyle(.borderedProminent)
-                .padding(.top, 6)
+            HStack(spacing: 10) {
+                Button("Import Spine…") { library.importSpine() }
+                    .buttonStyle(.borderedProminent)
+                Button("Import Video…") { library.importWallpaper() }
+            }
+            .controlSize(.large)
+            .padding(.top, 10)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(40)
@@ -219,188 +199,49 @@ private struct WallpaperTile: View {
     @State private var currentInteractionDetails: InteractionProfileDetails?
     @State private var interactionDetailsError: String?
 
+    @State private var showAdjustments = false
+    @State private var isHovering = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .topTrailing) {
-                VideoThumbnail(
-                    url: url,
-                    kind: kind,
-                    spinePreview: spinePreview,
-                    spineThumbnail: spineThumbnail,
-                    thumbnailGeneration: thumbnailGeneration,
-                    releaseSpinePreview: releaseSpinePreview,
-                    spinePlacement: {
-                        let placement = placementsByAnimation[selectedAnimation] ?? SpineAnimationPlacement()
-                        return SpinePlacement(
-                            scale: placement.scale,
-                            offsetX: placement.offsetX,
-                            offsetY: placement.offsetY
-                        )
-                    }(),
-                    spineAnimation: selectedAnimation
-                )
-                .frame(height: 118)
-                .clipped()
-                Menu {
-                    Button("Remove from Library", role: .destructive, action: remove)
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(width: 30, height: 28)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 5))
-                }
-                .menuStyle(.borderlessButton)
-                .padding(8)
-            }
-            if kind == .video {
-                HStack(spacing: 12) {
-                    Toggle("Sound", isOn: Binding(
-                        get: { wallpaper.audioEnabled },
-                        set: { updateSettings($0, nil) }
-                    ))
-                    Toggle("Subtitles", isOn: Binding(
-                        get: { wallpaper.subtitlesEnabled },
-                        set: { updateSettings(nil, $0) }
-                    ))
-                }
-                .toggleStyle(.checkbox)
-                .font(.caption)
-                .padding(.horizontal, 11)
-                .padding(.bottom, 9)
-            } else {
-                VStack(alignment: .leading, spacing: 5) {
-                    if !spineAnimations.isEmpty {
-                        Picker("Animation", selection: Binding(
-                            get: { selectedAnimation },
-                            set: { animation in
-                                selectedAnimation = animation
-                                loadPlacement(for: animation)
-                                updateAnimation(animation)
-                            }
-                        )) {
-                            ForEach(spineAnimations) { animation in
-                                Text(String(
-                                    format: "%@ · %.2f s · %@",
-                                    animation.name,
-                                    animation.duration,
-                                    interactionTargetBone.map { "Drag IK: \($0)" } ?? "No IK drag target"
-                                ))
-                                .tag(animation.name)
-                            }
-                        }
-                        .labelsHidden()
-                    }
-                    HStack {
-                        Text("Scale")
-                        Slider(value: $scale, in: 0.25 ... 2.5)
-                            .onChange(of: scale) { _ in persistPlacement() }
-                        Text("\(scale, specifier: "%.2f")×")
-                            .monospacedDigit()
-                            .frame(width: 38, alignment: .trailing)
-                    }
-                    HStack {
-                        Text("X offset")
-                        Slider(value: $offsetX, in: -1000 ... 1000)
-                            .onChange(of: offsetX) { _ in persistPlacement() }
-                        Text("\(offsetX, specifier: "%.0f") pt")
-                            .monospacedDigit()
-                            .frame(width: 48, alignment: .trailing)
-                    }
-                    HStack {
-                        Text("Y offset")
-                        Slider(value: $offsetY, in: -1000 ... 1000)
-                            .onChange(of: offsetY) { _ in persistPlacement() }
-                        Text("\(offsetY, specifier: "%.0f") pt")
-                            .monospacedDigit()
-                            .frame(width: 48, alignment: .trailing)
-                    }
-                    HStack {
-                        Spacer()
-                        Button("Reset Position") {
-                            offsetX = 0
-                            offsetY = 0
-                            persistPlacement()
-                        }
-                        .buttonStyle(.borderless)
-                        Button("Reset All") {
-                            scale = 1
-                            offsetX = 0
-                            offsetY = 0
-                            persistPlacement()
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                }
-                .font(.caption)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8)
-            }
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 10) {
+            thumbnail
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(wallpaper.title)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.headline)
                         .lineLimit(1)
-                    Text(kind.displayName)
+                    Text(subtitle)
                         .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                    if kind == .interactionSpine {
-                        Button {
-                            let result = interactionProfileDetails()
-                            currentInteractionDetails = result.details
-                            interactionDetailsError = result.error
-                            showInteractionDetails = true
-                        } label: {
-                            let status = wallpaper.lobbyProfileBookmark == nil ? "not confirmed" : "detected"
-                            let symbol = wallpaper.lobbyProfileBookmark == nil
-                                ? "exclamationmark.triangle"
-                                : "doc.text.magnifyingglass"
-                            Label(
-                                "Interaction data · \(status)",
-                                systemImage: symbol
-                            )
-                        }
-                        .buttonStyle(.borderless)
-                        .font(.caption2)
-                        .foregroundStyle(wallpaper.lobbyProfileBookmark == nil ? Color.orange : Color.accentColor)
-                    }
-                    if isActive {
-                        Text("On Desktop")
-                            .font(.caption2)
-                            .foregroundStyle(Color.accentColor)
-                    }
-                    if kind.isSpine {
-                        Label(
-                            interactionTargetBone.map { "Mouse drag: \($0)" } ?? "No IK drag target",
-                            systemImage: interactionTargetBone == nil ? "cursorarrow" : "hand.draw"
-                        )
-                        .font(.caption2)
-                        .foregroundStyle(interactionTargetBone == nil ? Color.secondary : Color.accentColor)
-                        Text(
-                            spineAnimations.map { String(format: "%@ · %.2f s", $0.name, $0.duration) }
-                                .joined(separator: "  •  ")
-                        )
-                        .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .help(
-                            spineAnimations.map { String(format: "%@ · %.2f s", $0.name, $0.duration) }
-                                .joined(separator: "  •  ")
-                        )
-                    }
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                Button(action: apply) {
-                    Text(isActive ? "Applied" : "Apply")
-                        .font(.caption.weight(.medium))
+                if kind.isSpine || kind == .video {
+                    Button {
+                        showAdjustments = true
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(kind == .video ? "Sound and subtitles" : "Animation, scale, and position")
+                    .popover(isPresented: $showAdjustments, arrowEdge: .bottom) { adjustments }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(isActive)
+                Button(isActive ? "Applied" : "Apply", action: apply)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(isActive)
             }
-            .padding(11)
+            .padding(.horizontal, 2)
         }
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .contextMenu {
+            Button("Apply", action: apply).disabled(isActive)
+            if kind.isSpine || kind == .video {
+                Button("Adjust…") { showAdjustments = true }
+            }
+            Divider()
+            Button("Remove from Library", role: .destructive, action: remove)
+        }
+        .onHover { isHovering = $0 }
         .onAppear {
             placementsByAnimation = wallpaper.spinePlacementsByAnimation
             selectedAnimation = wallpaper.selectedSpineAnimation.isEmpty
@@ -414,13 +255,146 @@ private struct WallpaperTile: View {
             selectedAnimation = animation
             loadPlacement(for: animation)
         }
-        .overlay {
-            RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(isActive ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.08), lineWidth: 1)
-        }
         .sheet(isPresented: $showInteractionDetails) {
             InteractionProfileDetailsSheet(details: currentInteractionDetails, error: interactionDetailsError)
                 .frame(minWidth: 380, minHeight: 320)
+        }
+    }
+
+    private var subtitle: String {
+        if isActive { return "On Desktop · \(kind.displayName)" }
+        return kind.displayName
+    }
+
+    private var thumbnail: some View {
+        VideoThumbnail(
+            url: url,
+            kind: kind,
+            spinePreview: spinePreview,
+            spineThumbnail: spineThumbnail,
+            thumbnailGeneration: thumbnailGeneration,
+            releaseSpinePreview: releaseSpinePreview,
+            spinePlacement: {
+                let placement = placementsByAnimation[selectedAnimation] ?? SpineAnimationPlacement()
+                return SpinePlacement(scale: placement.scale, offsetX: placement.offsetX, offsetY: placement.offsetY)
+            }(),
+            spineAnimation: selectedAnimation
+        )
+        .aspectRatio(16 / 10, contentMode: .fit)
+        .frame(maxWidth: .infinity)
+        .background(Color.black.opacity(0.06))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(
+                    isActive ? Color.accentColor : Color.primary.opacity(0.1),
+                    lineWidth: isActive ? 2.5 : 1
+                )
+        }
+        .overlay(alignment: .topLeading) {
+            if isActive {
+                Image(systemName: "checkmark.circle.fill")
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, Color.accentColor)
+                    .font(.system(size: 18))
+                    .padding(8)
+                    .help("Currently on your desktop")
+            }
+        }
+        .shadow(color: .black.opacity(isHovering ? 0.22 : 0.1), radius: isHovering ? 10 : 4, y: 2)
+        .animation(.easeOut(duration: 0.15), value: isHovering)
+    }
+
+    private var adjustments: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if kind == .video {
+                Toggle("Play sound", isOn: Binding(
+                    get: { wallpaper.audioEnabled },
+                    set: { updateSettings($0, nil) }
+                ))
+                Toggle("Show subtitles", isOn: Binding(
+                    get: { wallpaper.subtitlesEnabled },
+                    set: { updateSettings(nil, $0) }
+                ))
+            } else {
+                spineAdjustments
+            }
+        }
+        .padding(16)
+        .frame(width: 300)
+    }
+
+    @ViewBuilder
+    private var spineAdjustments: some View {
+        if !spineAnimations.isEmpty {
+            Picker("Animation", selection: Binding(
+                get: { selectedAnimation },
+                set: { animation in
+                    selectedAnimation = animation
+                    loadPlacement(for: animation)
+                    updateAnimation(animation)
+                }
+            )) {
+                ForEach(spineAnimations) { animation in
+                    Text(String(format: "%@ · %.1f s", animation.name, animation.duration)).tag(animation.name)
+                }
+            }
+        }
+        slider("Scale", value: $scale, range: 0.25 ... 2.5, format: "%.2f×")
+        slider("Horizontal", value: $offsetX, range: -1000 ... 1000, format: "%.0f pt")
+        slider("Vertical", value: $offsetY, range: -1000 ... 1000, format: "%.0f pt")
+        HStack {
+            Button("Reset Position") {
+                offsetX = 0
+                offsetY = 0
+                persistPlacement()
+            }
+            Button("Reset All") {
+                scale = 1
+                offsetX = 0
+                offsetY = 0
+                persistPlacement()
+            }
+            Spacer()
+        }
+        .controlSize(.small)
+        Divider()
+        Label(
+            interactionTargetBone.map { "Mouse drag moves \($0)" } ?? "No drag target in this skeleton",
+            systemImage: interactionTargetBone == nil ? "cursorarrow" : "hand.draw"
+        )
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        if kind == .interactionSpine {
+            Button {
+                let result = interactionProfileDetails()
+                currentInteractionDetails = result.details
+                interactionDetailsError = result.error
+                showAdjustments = false
+                showInteractionDetails = true
+            } label: {
+                let detected = wallpaper.lobbyProfileBookmark != nil
+                Label(
+                    detected ? "Interaction data detected" : "Interaction data not confirmed",
+                    systemImage: detected ? "checkmark.circle" : "exclamationmark.triangle"
+                )
+            }
+            .buttonStyle(.link)
+            .font(.caption)
+        }
+    }
+
+    private func slider(
+        _ title: String, value: Binding<Double>, range: ClosedRange<Double>, format: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Text(String(format: format, value.wrappedValue)).font(.caption.monospacedDigit())
+            }
+            Slider(value: value, in: range)
+                .onChange(of: value.wrappedValue) { _ in persistPlacement() }
         }
     }
 
