@@ -139,7 +139,7 @@ struct SpineUpscaleStatusLabel: View {
         case let .applied(name):
             Label("Upscaled: \(name)", systemImage: "checkmark.seal.fill")
                 .font(.caption)
-                .foregroundStyle(.green)
+                .foregroundStyle(.secondary)
         case .failed:
             Label("Upscaling failed · original resolution", systemImage: "exclamationmark.triangle.fill")
                 .font(.caption)

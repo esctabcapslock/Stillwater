@@ -95,6 +95,14 @@ struct LibraryView: View {
                     Label("Debug Overlay", systemImage: "viewfinder.circle")
                 }
                 .help("Show Spine collider outlines and tracking targets.")
+                Button {
+                    library.exportDebugCapture()
+                } label: {
+                    Label("Export Capture…", systemImage: "camera")
+                }
+                .buttonStyle(.plain)
+                .disabled(library.activeWallpaperID == nil)
+                .help("Save a full-size PNG of the active Spine wallpaper, including debug overlays.")
             }
         }
         .listStyle(.sidebar)
@@ -147,15 +155,6 @@ struct LibraryView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        ToolbarItemGroup(placement: .automatic) {
-            Button {
-                library.exportDebugCapture()
-            } label: {
-                Label("Export Capture", systemImage: "camera")
-            }
-            .disabled(library.activeWallpaperID == nil)
-            .help("Save a full-size PNG of the active Spine wallpaper, including debug overlays.")
-        }
         ToolbarItem(placement: .primaryAction) {
             Menu {
                 Button("Import Spine…", systemImage: "figure.arms.open") { library.importSpine() }
@@ -309,7 +308,7 @@ private struct WallpaperTile: View {
                     .popover(isPresented: $showAdjustments, arrowEdge: .bottom) { adjustments }
                 }
                 Button(isActive ? "Applied" : "Apply", action: apply)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(isActive)
             }
