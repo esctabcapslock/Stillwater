@@ -499,6 +499,13 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
             pointerLocal = pointer
             originLocal = dragOrigin ?? pointer
         }
+        if rig.gameObject.lowercased().contains("eye") {
+            // The eye point itself follows the pointer; there is no drag-start delta.
+            return CGPoint(
+                x: min(rig.maxLocalPos.x, max(rig.minLocalPos.x, pointerLocal.x / 100)) * 100,
+                y: min(rig.maxLocalPos.y, max(rig.minLocalPos.y, pointerLocal.y / 100)) * 100
+            )
+        }
         let deltaX = (pointerLocal.x - originLocal.x) / 100
         let deltaY = (pointerLocal.y - originLocal.y) / 100
         return CGPoint(
@@ -704,16 +711,24 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
                         pointerLocal = pointerPosition
                         originLocal = profileDragStartPosition ?? pointerPosition
                     }
-                    let deltaX = (pointerLocal.x - originLocal.x) / 100
-                    let deltaY = (pointerLocal.y - originLocal.y) / 100
+                    let isEye = rig.gameObject.lowercased().contains("eye")
+                    // The eye point itself follows the pointer; other rigs move by the drag-start delta.
+                    let deltaX = isEye ? 0 : (pointerLocal.x - originLocal.x) / 100
+                    let deltaY = isEye ? 0 : (pointerLocal.y - originLocal.y) / 100
+                    let base = isEye
+                        ? CGPoint(x: pointerLocal.x / 100, y: pointerLocal.y / 100)
+                        : CGPoint(
+                            x: rig.origLocalPos.x + rig.boneCenterOffset.x,
+                            y: rig.origLocalPos.y + rig.boneCenterOffset.y
+                        )
                     target = CGPoint(
                         x: min(
                             rig.maxLocalPos.x,
-                            max(rig.minLocalPos.x, rig.origLocalPos.x + deltaX + rig.boneCenterOffset.x)
+                            max(rig.minLocalPos.x, base.x + deltaX)
                         ) * 100,
                         y: min(
                             rig.maxLocalPos.y,
-                            max(rig.minLocalPos.y, rig.origLocalPos.y + deltaY + rig.boneCenterOffset.y)
+                            max(rig.minLocalPos.y, base.y + deltaY)
                         ) * 100
                     )
                 } else {
