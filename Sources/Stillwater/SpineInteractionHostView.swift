@@ -36,20 +36,17 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
     private let clickOverlay = SpinePointerOverlayView(frame: .zero)
     private var placement: SpinePlacement
     private var showsPointerMarker: Bool
-    private let renderEnvelopeScale: CGFloat
     var onPointerMove: ((CGPoint?, Bool) -> Void)?
 
     init(
         content: NSView,
         placement: SpinePlacement,
         showsPointerMarker: Bool,
-        debugOverlayEnabled: Bool = false,
-        renderEnvelopeScale: CGFloat = 1
+        debugOverlayEnabled: Bool = false
     ) {
         self.content = content
         self.placement = placement
         self.showsPointerMarker = showsPointerMarker
-        self.renderEnvelopeScale = max(1, renderEnvelopeScale)
         super.init(frame: .zero)
         wantsLayer = true
         clickOverlay.wantsLayer = true
@@ -86,13 +83,13 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
             x: bounds.midX + placement.offsetX,
             y: bounds.midY - placement.offsetY
         )
-        let effectiveScale = renderEnvelopeScale * placement.scale
-        content.layer?.transform = CATransform3DMakeScale(effectiveScale, effectiveScale, 1)
+        content.layer?.transform = CATransform3DMakeScale(placement.scale, placement.scale, 1)
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         (content as? MTKView)?.isPaused = window == nil
+        NSLog("Spine host moved to window: %@ frame=%@", String(window != nil), NSStringFromRect(frame))
     }
 
     func movePointer(to position: CGPoint?, isPressed: Bool) {
@@ -112,7 +109,8 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
             SpineColliderDebugShape(
                 name: shape.name,
                 points: shape.points.map(hostPoint(fromSpinePoint:)),
-                isHit: shape.isHit
+                isHit: shape.isHit,
+                depth: shape.depth
             )
         }
     }
@@ -129,7 +127,7 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
 
     var capturePresentation: SpineCapturePresentation {
         SpineCapturePresentation(
-            scale: renderEnvelopeScale * placement.scale,
+            scale: placement.scale,
             offsetX: placement.offsetX,
             offsetY: placement.offsetY
         )
@@ -143,7 +141,7 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
     }
 
     private func spinePoint(fromHostPoint point: CGPoint) -> CGPoint {
-        let scale = max(renderEnvelopeScale * placement.scale, 0.001)
+        let scale = max(placement.scale, 0.001)
         let contentPoint = CGPoint(
             x: bounds.midX + (point.x - bounds.midX - placement.offsetX) / scale,
             y: bounds.midY + (point.y - bounds.midY + placement.offsetY) / scale
@@ -156,7 +154,7 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
 
     private func hostPoint(fromSpinePoint point: CGPoint) -> CGPoint {
         let appKitPoint = CGPoint(x: point.x, y: bounds.height - point.y)
-        let scale = renderEnvelopeScale * placement.scale
+        let scale = placement.scale
         return CGPoint(
             x: bounds.midX + (appKitPoint.x - bounds.midX) * scale + placement.offsetX,
             y: bounds.midY + (appKitPoint.y - bounds.midY) * scale - placement.offsetY

@@ -4,6 +4,7 @@ struct SpineColliderDebugShape {
     let name: String
     let points: [CGPoint]
     let isHit: Bool
+    var depth: Int = 0
 }
 
 @MainActor
@@ -114,7 +115,7 @@ final class SpinePointerOverlayView: NSView {
     }
 
     private func drawColliderOverlays() {
-        for shape in colliderOverlays where shape.points.count >= 3 {
+        for shape in colliderOverlays.sorted(by: { $0.depth < $1.depth }) where shape.points.count >= 3 {
             let path = NSBezierPath()
             path.move(to: shape.points[0])
             shape.points.dropFirst().forEach { path.line(to: $0) }

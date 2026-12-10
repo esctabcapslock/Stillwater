@@ -108,6 +108,7 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
         var selectedRig: LobbyInteractionProfile.DragRig?
         var pointerDownAt: Date?
         var activeRig: LobbyInteractionProfile.DragRig?
+        var returningRigs: [Int64: LobbyInteractionProfile.DragRig] = [:]
         var profileDragPressed = false
         var profilePointerPosition: CGPoint?
         var profileDragStartPosition: CGPoint?
@@ -151,6 +152,9 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
                 )
             }
         }, onBeforeUpdateWorldTransforms: { controller in
+            let now = ProcessInfo.processInfo.systemUptime
+            let frameDelta = min(0.1, max(0, now - lastProfileUpdateTime))
+            lastProfileUpdateTime = now
             if let rig = activeRig, let bone = controller.skeleton.findBone(boneName: rig.bone) {
                 let local = profileDragPressed
                     ? profilePointerPosition.map {
@@ -164,22 +168,32 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
                     ?? CGPoint(x: rig.origLocalPos.x * 100, y: rig.origLocalPos.y * 100)
                     : CGPoint(x: rig.origLocalPos.x * 100, y: rig.origLocalPos.y * 100)
                 let current = CGPoint(x: CGFloat(bone.x), y: CGFloat(bone.y))
-                let now = ProcessInfo.processInfo.systemUptime
-                let delta = min(0.1, max(0, now - lastProfileUpdateTime))
-                lastProfileUpdateTime = now
                 let followSpeed = profileDragPressed ? rig.followDragSpeed01 : rig.followReleaseSpeed01
-                let fraction = min(1, max(0, followSpeed * delta * 60))
+                let fraction = min(1, max(0, followSpeed * frameDelta * 60))
                 let next = CGPoint(
                     x: current.x + (local.x - current.x) * fraction,
                     y: current.y + (local.y - current.y) * fraction
                 )
                 bone.x = Float(next.x)
                 bone.y = Float(next.y)
-                if !profileDragPressed, hypot(next.x - local.x, next.y - local.y) < 0.01 {
-                    activeRig = nil
-                    selectedRig = nil
+            }
+            for (pathID, rig) in Array(returningRigs) {
+                guard let bone = controller.skeleton.findBone(boneName: rig.bone) else {
+                    returningRigs.removeValue(forKey: pathID)
+                    continue
                 }
-                return
+                let target = CGPoint(x: rig.origLocalPos.x * 100, y: rig.origLocalPos.y * 100)
+                let current = CGPoint(x: CGFloat(bone.x), y: CGFloat(bone.y))
+                let fraction = min(1, max(0, rig.followReleaseSpeed01 * frameDelta * 60))
+                let next = CGPoint(
+                    x: current.x + (target.x - current.x) * fraction,
+                    y: current.y + (target.y - current.y) * fraction
+                )
+                bone.x = Float(next.x)
+                bone.y = Float(next.y)
+                if hypot(next.x - target.x, next.y - target.y) < 0.01 {
+                    returningRigs.removeValue(forKey: pathID)
+                }
             }
             guard lobbyProfile != nil else { return }
         }, onAfterUpdateWorldTransforms: { controller in
@@ -200,6 +214,13 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
                         selectedRig.map { Date().timeIntervalSince(pendingAt) >= $0.triggerDelay }
                     } ?? false
                     if pointerIsPressed, triggerReady, let rig = selectedRig {
+                        for returningRig in returningRigs.values {
+                            if let bone = controller.skeleton.findBone(boneName: returningRig.bone) {
+                                bone.x = Float(returningRig.origLocalPos.x * 100)
+                                bone.y = Float(returningRig.origLocalPos.y * 100)
+                            }
+                        }
+                        returningRigs.removeAll()
                         activeRig = rig
                         pointerDownAt = nil
                         if let clip = profile.clip(for: rig.ingClipRef) {
@@ -213,8 +234,13 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
                     profileDragStartPosition = nil
                 }
                 if releasePending {
-                    if let rig = activeRig, let clip = profile.clip(for: rig.endClipRef) {
-                        Self.playProfileClip42(clip, profile: profile, controller: controller)
+                    if let rig = activeRig {
+                        if let clip = profile.clip(for: rig.endClipRef) {
+                            Self.playProfileClip42(clip, profile: profile, controller: controller)
+                        }
+                        returningRigs[rig.pathID] = rig
+                        activeRig = nil
+                        selectedRig = nil
                     }
                     releasePending = false
                 }
@@ -293,16 +319,25 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
         let bounds = SpineViewport(
             size: viewportSize
         )
-        let skeletonBounds = drawable.skeleton.bounds
-        let cameraBounds = lobbyProfile?.sceneCameraBounds(
-            viewportSize: viewportSize,
-            backingScale: NSScreen.main?.backingScaleFactor ?? 1
-        ) ?? bounds.centeredBounds(
-            minX: CGFloat(skeletonBounds.x),
-            minY: CGFloat(skeletonBounds.y),
-            width: CGFloat(skeletonBounds.width),
-            height: CGFloat(skeletonBounds.height)
-        )
+        let cameraBounds: CGRect
+        if let sceneBounds = lobbyProfile?.sceneCameraBounds(viewportSize: viewportSize) {
+            cameraBounds = sceneBounds
+        } else {
+            // No exported scene data: frame the idle pose bounds as a fallback.
+            if let idle = drawable.skeletonData.findAnimation(name: requestedAnimation) {
+                drawable.animationState.setAnimation(trackIndex: 0, animation: idle, loop: true)
+                drawable.update(delta: 0)
+            }
+            let skeletonBounds = CGRect(bounds: drawable.skeleton.bounds)
+            drawable.animationState.clearTracks()
+            drawable.skeleton.setToSetupPose()
+            cameraBounds = bounds.centeredBounds(
+                minX: skeletonBounds.minX,
+                minY: skeletonBounds.minY,
+                width: skeletonBounds.width,
+                height: skeletonBounds.height
+            )
+        }
         let view = Spine.SpineUIView(
             drawable: drawable,
             controller: controller,
@@ -319,8 +354,7 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
             content: view,
             placement: placement,
             showsPointerMarker: showsPointerMarker,
-            debugOverlayEnabled: debugOverlayEnabled,
-            renderEnvelopeScale: 1
+            debugOverlayEnabled: debugOverlayEnabled
         )
         onTouchProbe = { hit in
             let area = hit.radius > 0 ? "circle r\(Int(hit.radius))" : "Spine bounding box"
@@ -469,6 +503,19 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
                 syncedEntry.mixDuration = mixDuration
             }
         }
+        guard clip.finishMode == "PlayNext",
+              let nextName = clip.nextClipObject?.split(separator: "-").last.map(String.init),
+              let nextClip = profile.clips.values.first(where: { $0.clipName == nextName }),
+              let nextAnimation = animations.first(where: { $0.name == nextClip.clipName }) else { return }
+        let nextEntry = controller.animationState.addAnimation(
+            trackIndex: Int32(nextClip.track),
+            animation: nextAnimation,
+            loop: nextClip.loop != 0,
+            delay: 0
+        )
+        if let mixDuration = nextClip.transitionMixDuration(from: clip) {
+            nextEntry.mixDuration = mixDuration
+        }
     }
 
     private static func playDefaultProfileSequence42(
@@ -542,6 +589,7 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
         var selectedRig: LobbyInteractionProfile.DragRig?
         var pointerDownAt: Date?
         var activeRig: LobbyInteractionProfile.DragRig?
+        var returningRigs: [Int64: LobbyInteractionProfile.DragRig] = [:]
         var profileDragPressed = false
         var profilePointerPosition: CGPoint?
         var profileDragStartPosition: CGPoint?
@@ -581,6 +629,9 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
                 _ = controller.animationState.setAnimation(0, selectedAnimation.name, true)
             }
         }, onBeforeUpdateWorldTransforms: { controller in
+            let now = ProcessInfo.processInfo.systemUptime
+            let frameDelta = min(0.1, max(0, now - lastProfileUpdateTime))
+            lastProfileUpdateTime = now
             if let rig = activeRig, let bone = controller.skeleton.findBone(rig.bone) {
                 let target: CGPoint
                 if profileDragPressed, let pointerPosition = profilePointerPosition {
@@ -620,18 +671,24 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
                 } else {
                     target = CGPoint(x: rig.origLocalPos.x * 100, y: rig.origLocalPos.y * 100)
                 }
-                let now = ProcessInfo.processInfo.systemUptime
-                let delta = min(0.1, max(0, now - lastProfileUpdateTime))
-                lastProfileUpdateTime = now
                 let followSpeed = profileDragPressed ? rig.followDragSpeed01 : rig.followReleaseSpeed01
-                let fraction = Float(min(1, max(0, followSpeed * delta * 60)))
+                let fraction = Float(min(1, max(0, followSpeed * frameDelta * 60)))
                 bone.pose.x += (Float(target.x) - bone.pose.x) * fraction
                 bone.pose.y += (Float(target.y) - bone.pose.y) * fraction
-                if !profileDragPressed, hypot(Double(bone.pose.x) - target.x, Double(bone.pose.y) - target.y) < 0.01 {
-                    activeRig = nil
-                    selectedRig = nil
+            }
+            for (pathID, rig) in Array(returningRigs) {
+                guard let bone = controller.skeleton.findBone(rig.bone) else {
+                    returningRigs.removeValue(forKey: pathID)
+                    continue
                 }
-                return
+                let targetX = Float(rig.origLocalPos.x * 100)
+                let targetY = Float(rig.origLocalPos.y * 100)
+                let fraction = Float(min(1, max(0, rig.followReleaseSpeed01 * frameDelta * 60)))
+                bone.pose.x += (targetX - bone.pose.x) * fraction
+                bone.pose.y += (targetY - bone.pose.y) * fraction
+                if hypot(Double(bone.pose.x - targetX), Double(bone.pose.y - targetY)) < 0.01 {
+                    returningRigs.removeValue(forKey: pathID)
+                }
             }
             guard lobbyProfile != nil else { return }
         }, onAfterUpdateWorldTransforms: { controller in
@@ -652,6 +709,13 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
                         selectedRig.map { Date().timeIntervalSince(pressedAt) >= $0.triggerDelay }
                     } ?? false
                     if pointerIsPressed, triggerReady, let rig = selectedRig {
+                        for returningRig in returningRigs.values {
+                            if let bone = controller.skeleton.findBone(returningRig.bone) {
+                                bone.pose.x = Float(returningRig.origLocalPos.x * 100)
+                                bone.pose.y = Float(returningRig.origLocalPos.y * 100)
+                            }
+                        }
+                        returningRigs.removeAll()
                         activeRig = rig
                         pointerDownAt = nil
                         if let clip = profile.clip(for: rig.ingClipRef) {
@@ -665,8 +729,13 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
                     profileDragStartPosition = nil
                 }
                 if releasePending {
-                    if let rig = activeRig, let clip = profile.clip(for: rig.endClipRef) {
-                        Self.playProfileClip43(clip, profile: profile, controller: controller)
+                    if let rig = activeRig {
+                        if let clip = profile.clip(for: rig.endClipRef) {
+                            Self.playProfileClip43(clip, profile: profile, controller: controller)
+                        }
+                        returningRigs[rig.pathID] = rig
+                        activeRig = nil
+                        selectedRig = nil
                     }
                     releasePending = false
                 }
@@ -749,16 +818,26 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
         let bounds = SpineViewport(
             size: viewportSize
         )
-        let skeletonBounds = drawable.skeleton.bounds
-        let cameraBounds = lobbyProfile?.sceneCameraBounds(
-            viewportSize: viewportSize,
-            backingScale: NSScreen.main?.backingScaleFactor ?? 1
-        ) ?? bounds.centeredBounds(
-            minX: CGFloat(skeletonBounds.x),
-            minY: CGFloat(skeletonBounds.y),
-            width: CGFloat(skeletonBounds.width),
-            height: CGFloat(skeletonBounds.height)
-        )
+        let cameraBounds: CGRect
+        if let sceneBounds = lobbyProfile?.sceneCameraBounds(viewportSize: viewportSize) {
+            cameraBounds = sceneBounds
+        } else {
+            // No exported scene data: frame the idle pose bounds as a fallback.
+            let hasRequestedAnimation = (0 ..< drawable.skeletonData.animations.count)
+                .contains { drawable.skeletonData.animations[$0]?.name == requestedAnimation }
+            if hasRequestedAnimation {
+                drawable.animationState.setAnimation(0, requestedAnimation, true)
+                drawable.update(delta: 0)
+            }
+            let skeletonBounds = CGRect(bounds: drawable.skeleton.bounds)
+            drawable.animationState.clearTracks()
+            cameraBounds = bounds.centeredBounds(
+                minX: skeletonBounds.minX,
+                minY: skeletonBounds.minY,
+                width: skeletonBounds.width,
+                height: skeletonBounds.height
+            )
+        }
         let view = SpineiOS.SpineUIView(
             drawable: drawable,
             controller: controller,
@@ -775,8 +854,7 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
             content: view,
             placement: placement,
             showsPointerMarker: showsPointerMarker,
-            debugOverlayEnabled: debugOverlayEnabled,
-            renderEnvelopeScale: 1
+            debugOverlayEnabled: debugOverlayEnabled
         )
         onTouchProbe = { hit in
             let area = hit.radius > 0 ? "circle r\(Int(hit.radius))" : "Spine bounding box"
@@ -863,6 +941,18 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
                 syncedEntry.setMixDuration = mixDuration
             }
         }
+        guard clip.finishMode == "PlayNext",
+              let nextName = clip.nextClipObject?.split(separator: "-").last.map(String.init) ?? nil,
+              let nextClip = profile.clips.values.first(where: { $0.clipName == nextName }) else { return }
+        let nextEntry = controller.animationState.addAnimation(
+            nextClip.track,
+            nextClip.clipName,
+            nextClip.loop != 0,
+            0
+        )
+        if let mixDuration = nextClip.transitionMixDuration(from: clip) {
+            nextEntry.setMixDuration = mixDuration
+        }
     }
 
     private static func playDefaultProfileSequence43(
@@ -904,14 +994,14 @@ private struct SpineViewport {
     ) -> CGRect {
         let viewportAspect = max(0.01, size.width / max(1, size.height))
         let artAspect = max(0.01, width / max(1, height))
-        let padding: CGFloat = 0.92
+        let contentFraction: CGFloat = 0.92
         let cameraWidth: CGFloat
         let cameraHeight: CGFloat
-        if artAspect < viewportAspect {
-            cameraWidth = max(1, width * padding)
+        if artAspect > viewportAspect {
+            cameraWidth = max(1, width / contentFraction)
             cameraHeight = max(1, cameraWidth / viewportAspect)
         } else {
-            cameraHeight = max(1, height * padding)
+            cameraHeight = max(1, height / contentFraction)
             cameraWidth = max(1, cameraHeight * viewportAspect)
         }
         return CGRect(

@@ -11,6 +11,7 @@ struct SpineTouchHit {
     var outline: [CGPoint]
 }
 
+// swiftlint:disable:next type_body_length
 enum SpineHeadHitTesting {
     private static let targetNameHints = ["touch", "hit", "head", "face", "forehead", "pat"]
     static func smoothedPoint(_ target: CGPoint, from previous: CGPoint?, amount: CGFloat = 0.24) -> CGPoint {
@@ -242,7 +243,8 @@ enum SpineHeadHitTesting {
             return SpineColliderDebugShape(
                 name: rig.gameObject,
                 points: points,
-                isHit: rig.pathID == selectedRigID
+                isHit: rig.pathID == selectedRigID,
+                depth: rig.uiWidget?.depth ?? 0
             )
         }
         return rigShapes + bodyTouchOverlays(
@@ -266,7 +268,8 @@ enum SpineHeadHitTesting {
             return SpineColliderDebugShape(
                 name: rig.gameObject,
                 points: points,
-                isHit: rig.pathID == selectedRigID
+                isHit: rig.pathID == selectedRigID,
+                depth: rig.uiWidget?.depth ?? 0
             )
         }
         return rigShapes + bodyTouchOverlays(
@@ -286,7 +289,12 @@ enum SpineHeadHitTesting {
                 viewPoint(fromSkeletonPoint: $0, controller: controller)
             }
             guard points.count == 4 else { return nil }
-            return SpineColliderDebugShape(name: bodyTouch.gameObject, points: points, isHit: false)
+            return SpineColliderDebugShape(
+                name: bodyTouch.gameObject,
+                points: points,
+                isHit: false,
+                depth: bodyTouch.uiWidget.depth
+            )
         }
     }
 
@@ -300,7 +308,12 @@ enum SpineHeadHitTesting {
                 viewPoint(fromSkeletonPoint: $0, controller: controller)
             }
             guard points.count == 4 else { return nil }
-            return SpineColliderDebugShape(name: bodyTouch.gameObject, points: points, isHit: false)
+            return SpineColliderDebugShape(
+                name: bodyTouch.gameObject,
+                points: points,
+                isHit: false,
+                depth: bodyTouch.uiWidget.depth
+            )
         }
     }
 

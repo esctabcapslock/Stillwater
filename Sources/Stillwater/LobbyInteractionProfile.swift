@@ -22,27 +22,12 @@ struct LobbyInteractionProfile {
         var w: Double
     }
 
-    struct TransformRecord: Decodable {
-        var name: String
-        var pathID: Int64
-        var localPosition: Vector
-        var localRotation: Rotation
-        var localScale: Vector
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case pathID = "path_id"
-            case localPosition
-            case localRotation
-            case localScale
-        }
-    }
-
     struct SceneLayout {
         var skeletonRootName: String
         var mostWideScale: Double
         var mostNarrowScale: Double
 
+        /// Mirrors the game's UIManualScaleByAspect interpolation around the standard aspect.
         func aspectScale(for aspect: CGFloat) -> CGFloat {
             let standardAspect = 2.0555556
             let narrowAspect = 1.3333334
@@ -72,6 +57,22 @@ struct LobbyInteractionProfile {
     private struct AspectScale: Decodable {
         var mostWideScale: Double
         var mostNarrowScale: Double
+    }
+
+    struct TransformRecord: Decodable {
+        var name: String
+        var pathID: Int64
+        var localPosition: Vector
+        var localRotation: Rotation
+        var localScale: Vector
+
+        enum CodingKeys: String, CodingKey {
+            case name
+            case pathID = "path_id"
+            case localPosition
+            case localRotation
+            case localScale
+        }
     }
 
     struct ColliderDetail: Decodable {
@@ -206,28 +207,6 @@ struct LobbyInteractionProfile {
             let corners = colliderCornersInSkeletonLocal()
             guard corners.count == 4 else { return false }
             return Self.contains(point, in: corners)
-        }
-
-        func colliderCornersInBoneLocal() -> [CGPoint] {
-            guard hasExactColliderTransform,
-                  let boxColliderCenter,
-                  let gameObjectChain,
-                  let boneChain
-            else { return [] }
-            let halfWidth = boxCollider.x / 2
-            let halfHeight = boxCollider.y / 2
-            let corners = [
-                CGPoint(x: boxColliderCenter.x - halfWidth, y: boxColliderCenter.y - halfHeight),
-                CGPoint(x: boxColliderCenter.x + halfWidth, y: boxColliderCenter.y - halfHeight),
-                CGPoint(x: boxColliderCenter.x + halfWidth, y: boxColliderCenter.y + halfHeight),
-                CGPoint(x: boxColliderCenter.x - halfWidth, y: boxColliderCenter.y + halfHeight)
-            ]
-            let converted = corners.compactMap {
-                TransformPath.convertColliderPoint($0, from: gameObjectChain, to: boneChain)
-            }
-            guard converted.count == 4 else { return [] }
-            // Preserve the full collider after applying the exported transform hierarchy.
-            return converted
         }
 
         func colliderCornersInSkeletonLocal() -> [CGPoint] {
@@ -405,21 +384,28 @@ struct LobbyInteractionProfile {
         )
     }
 
-    func sceneCameraBounds(viewportSize: CGSize, backingScale: CGFloat) -> CGRect? {
+    private static let referenceCameraHeight: CGFloat = 1440
+
+    /// Camera rectangle in skeleton space, rebuilt from exported scene data only.
+    /// The skeleton root sits at its exported local position, so the camera centers on the canvas origin
+    /// relative to it.
+    /// The root transform exists only in the bone chain, never in the game-object chain.
+    func sceneCameraBounds(viewportSize: CGSize) -> CGRect? {
         guard let sceneLayout,
-              let transform = dragRigs.lazy.compactMap(\.gameObjectChain).flatMap({ $0 })
+              let transform = dragRigs.lazy
+                  .flatMap({ ($0.boneChain ?? []) + ($0.gameObjectChain ?? []) })
                   .first(where: { $0.name == sceneLayout.skeletonRootName })
         else { return nil }
 
         let aspect = max(0.01, viewportSize.width / max(1, viewportSize.height))
         let aspectScale = sceneLayout.aspectScale(for: aspect)
-        let screenHeightPixels = viewportSize.height * max(1, backingScale)
-        let activeHeightPixels = min(1440, max(720, screenHeightPixels))
-        let cameraHeight = activeHeightPixels / aspectScale
+        // The game camera is defined in scene units, so the framing must not depend on window size.
+        let cameraHeight = Self.referenceCameraHeight / aspectScale
         let cameraWidth = cameraHeight * aspect
+        // The camera bounds use a downward Y axis, so the vertical sign is opposite to the horizontal one.
         let center = CGPoint(
             x: CGFloat(-transform.localPosition.x),
-            y: CGFloat(-transform.localPosition.y)
+            y: CGFloat(transform.localPosition.y)
         )
         return CGRect(
             x: center.x - cameraWidth / 2,
@@ -433,6 +419,9 @@ struct LobbyInteractionProfile {
 
     var hitPriorityRigs: [DragRig] {
         dragRigs.filter(\.hasExactColliderTransform).sorted {
+            let lhsDepth = $0.uiWidget?.depth ?? 0
+            let rhsDepth = $1.uiWidget?.depth ?? 0
+            if lhsDepth != rhsDepth { return lhsDepth > rhsDepth }
             let lhsName = $0.gameObject.lowercased()
             let rhsName = $1.gameObject.lowercased()
             let lhsPriority = lhsName.contains("hairpat") ? 0 : lhsName.contains("eyeik") ? 1 : 2
@@ -495,125 +484,6 @@ struct LobbyInteractionProfile {
             clipCount: clips.count
         )
     }
-}
-
-private enum TransformPath {
-    static func skeletonRootScale(
-        in destination: [LobbyInteractionProfile.TransformRecord]
-    ) -> CGPoint {
-        guard let root = destination.first else { return CGPoint(x: 1, y: 1) }
-        return CGPoint(x: root.localScale.x, y: root.localScale.y)
-    }
-
-    static func convertColliderPoint(
-        _ point: CGPoint,
-        from source: [LobbyInteractionProfile.TransformRecord],
-        to destination: [LobbyInteractionProfile.TransformRecord]
-    ) -> CGPoint? {
-        let commonCount = zip(source.reversed(), destination.reversed())
-            .prefix { $0.pathID == $1.pathID }
-            .count
-        guard commonCount > 0 else { return nil }
-        let sourceExclusive = source.count - commonCount
-        let destinationExclusive = destination.count - commonCount
-        var result = point
-        for transform in source.prefix(sourceExclusive) {
-            result = transform.applying(to: result)
-        }
-        // Convert from the shared scene root through the destination transform path.
-        for transform in destination.prefix(destinationExclusive).reversed() {
-            guard let converted = transform.inverting(result) else { return nil }
-            result = converted
-        }
-        return result
-    }
-
-    static func colliderToBoneScale(
-        from source: [LobbyInteractionProfile.TransformRecord],
-        to destination: [LobbyInteractionProfile.TransformRecord]
-    ) -> Double? {
-        guard let origin = convertColliderPoint(.zero, from: source, to: destination),
-              let horizontal = convertColliderPoint(
-                  CGPoint(x: 1, y: 0), from: source, to: destination
-              ),
-              let vertical = convertColliderPoint(
-                  CGPoint(x: 0, y: 1), from: source, to: destination
-              ) else { return nil }
-        let horizontalScale = hypot(horizontal.x - origin.x, horizontal.y - origin.y)
-        let verticalScale = hypot(vertical.x - origin.x, vertical.y - origin.y)
-        return Double((horizontalScale + verticalScale) / 2)
-    }
-
-    static func skeletonRootScale(
-        from source: [LobbyInteractionProfile.TransformRecord],
-        to destination: [LobbyInteractionProfile.TransformRecord]
-    ) -> Double? {
-        let commonCount = zip(source.reversed(), destination.reversed())
-            .prefix { $0.pathID == $1.pathID }
-            .count
-        let destinationExclusiveCount = destination.count - commonCount
-        guard destinationExclusiveCount > 0 else { return nil }
-        let root = destination[destinationExclusiveCount - 1].localScale
-        return (abs(root.x) + abs(root.y)) / 2
-    }
-}
-
-private extension LobbyInteractionProfile.TransformRecord {
-    var rotationRadians: CGFloat {
-        atan2(
-            2 * (localRotation.w * localRotation.z + localRotation.x * localRotation.y),
-            1 - 2 * (localRotation.y * localRotation.y + localRotation.z * localRotation.z)
-        )
-    }
-
-    func applying(to point: CGPoint) -> CGPoint {
-        let scaledX = point.x * localScale.x
-        let scaledY = point.y * localScale.y
-        let angle = rotationRadians
-        return CGPoint(
-            x: localPosition.x + cos(angle) * scaledX - sin(angle) * scaledY,
-            y: localPosition.y + sin(angle) * scaledX + cos(angle) * scaledY
-        )
-    }
-
-    func inverting(_ point: CGPoint) -> CGPoint? {
-        let translatedX = point.x - localPosition.x
-        let translatedY = point.y - localPosition.y
-        let angle = rotationRadians
-        let rotatedX = cos(angle) * translatedX + sin(angle) * translatedY
-        let rotatedY = -sin(angle) * translatedX + cos(angle) * translatedY
-        guard abs(localScale.x) > 0.000_001, abs(localScale.y) > 0.000_001 else { return nil }
-        return CGPoint(x: rotatedX / localScale.x, y: rotatedY / localScale.y)
-    }
-}
-
-struct InteractionProfileDetails {
-    let directoryName: String
-    let fileNames: [String]
-    let rigCount: Int
-    let rigs: [InteractionRigDetails]
-    let clipCount: Int
-
-    var hasCompleteColliderTransforms: Bool {
-        rigs.allSatisfy(\.hasColliderTransform)
-    }
-}
-
-struct InteractionRigDetails: Identifiable {
-    var id: String { "\(objectName):\(boneName)" }
-    let objectName: String
-    let boneName: String
-    let colliderWidth: Double
-    let colliderHeight: Double
-    let colliderScaleFactor: Double
-    let colliderCenter: String?
-    let colliderState: String?
-    let gameObjectActive: Bool?
-    let hasColliderTransform: Bool
-    let gameObjectTransformCount: Int
-    let widgetSummary: String?
-    let pressClip: String?
-    let releaseClip: String?
 }
 
 // swiftlint:enable nesting

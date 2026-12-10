@@ -216,6 +216,36 @@ final class DesktopWallpaperManager {
         }
     }
 
+    func exportDesktopDebugCapture(to directory: URL) throws -> Bool {
+        let displayWindows = NSScreen.screens.compactMap { screen -> (NSScreen, DesktopSpineWindow)? in
+            guard let window = windows[screen] as? DesktopSpineWindow else { return nil }
+            return (screen, window)
+        }
+        guard !displayWindows.isEmpty else { return false }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var report = ["index\tscreen\tscreenFrame\twindowFrame\tbackingScale\timage"]
+        for (index, item) in displayWindows.enumerated() {
+            let (screen, window) = item
+            guard let content = window.contentView else { continue }
+            let imageName = "display-\(index + 1).png"
+            try SpinePreviewCapture.export(view: content, to: directory.appendingPathComponent(imageName))
+            report.append([
+                String(index + 1),
+                screen.localizedName,
+                NSStringFromRect(screen.frame),
+                NSStringFromRect(window.frame),
+                String(describing: screen.backingScaleFactor),
+                imageName
+            ].joined(separator: "\t"))
+        }
+        try report.joined(separator: "\n").write(
+            to: directory.appendingPathComponent("display-layout.txt"),
+            atomically: true,
+            encoding: .utf8
+        )
+        return report.count > 1
+    }
+
     // swiftlint:disable:next function_parameter_count
     private func loadSpineWindows(
         skeletonURL: URL,
