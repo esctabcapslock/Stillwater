@@ -596,8 +596,11 @@ final class WallpaperLibrary: ObservableObject {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK else { return }
+        addVideos(panel.urls)
+    }
 
-        for url in panel.urls {
+    private func addVideos(_ urls: [URL]) {
+        for url in urls {
             do {
                 let wallpaper = try Wallpaper(url: url)
                 guard !wallpapers.contains(where: { existing in
@@ -620,8 +623,11 @@ final class WallpaperLibrary: ObservableObject {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK else { return }
+        addSpineSkeletons(panel.urls)
+    }
 
-        for skeletonURL in panel.urls {
+    private func addSpineSkeletons(_ urls: [URL]) {
+        for skeletonURL in urls {
             do {
                 let folder = skeletonURL.deletingLastPathComponent()
                 let expectedAtlas = skeletonURL.deletingPathExtension().appendingPathExtension("atlas")
@@ -650,6 +656,48 @@ final class WallpaperLibrary: ObservableObject {
             }
         }
         save()
+    }
+
+    /// Adds dropped files: videos, `.skel` skeletons, `.atlas` files (their `.skel` is found beside them),
+    /// and folders containing any of these. Returns false when nothing importable was dropped.
+    @discardableResult
+    func importDropped(_ urls: [URL]) -> Bool {
+        var videos: [URL] = []
+        var skeletons: [URL] = []
+        for url in urls {
+            for file in Self.droppedFiles(in: url) {
+                switch file.pathExtension.lowercased() {
+                case "skel":
+                    skeletons.append(file)
+                case "atlas":
+                    let sibling = file.deletingPathExtension().appendingPathExtension("skel")
+                    if FileManager.default.fileExists(atPath: sibling.path) { skeletons.append(sibling) }
+                default:
+                    if UTType(filenameExtension: file.pathExtension)?.conforms(to: .movie) == true {
+                        videos.append(file)
+                    }
+                }
+            }
+        }
+        var seen = Set<String>()
+        skeletons = skeletons.filter { seen.insert($0.standardizedFileURL.path).inserted }
+        guard !videos.isEmpty || !skeletons.isEmpty else {
+            errorMessage = "Drop a video, a .skel file with its .atlas, or a folder that contains them."
+            return false
+        }
+        addVideos(videos)
+        addSpineSkeletons(skeletons)
+        return true
+    }
+
+    private static func droppedFiles(in url: URL) -> [URL] {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return [] }
+        guard isDirectory.boolValue else { return [url] }
+        let enumerator = FileManager.default.enumerator(
+            at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        )
+        return (enumerator?.allObjects as? [URL]) ?? []
     }
 
     func apply(_ wallpaper: Wallpaper) {

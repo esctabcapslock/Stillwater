@@ -26,6 +26,7 @@ struct LibraryView: View {
         }
         .searchable(text: $searchText, placement: .toolbar, prompt: "Search")
         .toolbar { toolbarContent }
+        .modifier(LibraryDropModifier { library.importDropped($0) })
         .alert("Something went wrong", isPresented: Binding(
             get: { library.errorMessage != nil },
             set: { if !$0 { library.errorMessage = nil } }
