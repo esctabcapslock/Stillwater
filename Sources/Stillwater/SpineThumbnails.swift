@@ -2,7 +2,7 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Small HEIC thumbnails of the first rendered frame, captured at the widest camera, so library tiles do not need a live Spine view.
+/// Small HEIC thumbnails captured at the widest camera, so library tiles need no live Spine view.
 enum SpineThumbnailStore {
     static let width = 2400
     /// Thumbnails are rendered zoomed out to this placement scale so later shrinking still finds art.
@@ -69,7 +69,8 @@ enum SpineThumbnailStore {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard let target = CGImageDestinationCreateWithURL(url as CFURL, UTType.heic.identifier as CFString, 1, nil)
         else { return false }
-        CGImageDestinationAddImage(target, flattened, [kCGImageDestinationLossyCompressionQuality: 0.45] as CFDictionary)
+        let options = [kCGImageDestinationLossyCompressionQuality: 0.45] as CFDictionary
+        CGImageDestinationAddImage(target, flattened, options)
         return CGImageDestinationFinalize(target)
     }
 
