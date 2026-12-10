@@ -98,6 +98,21 @@ struct LibraryView: View {
             }
         }
         .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button {
+                // macOS 14 renamed the selector from showPreferencesWindow:.
+                if !NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) {
+                    NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+                }
+            } label: {
+                Label("Settings", systemImage: "gearshape")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .help("Open settings (\u{2318},)")
+        }
     }
 
     private var detail: some View {
@@ -140,15 +155,6 @@ struct LibraryView: View {
             }
             .disabled(library.activeWallpaperID == nil)
             .help("Save a full-size PNG of the active Spine wallpaper, including debug overlays.")
-            Button {
-                // macOS 14 renamed the selector from showPreferencesWindow:.
-                if !NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) {
-                    NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
-                }
-            } label: {
-                Label("Settings", systemImage: "gearshape")
-            }
-            .help("Open settings.")
         }
         ToolbarItem(placement: .primaryAction) {
             Menu {
