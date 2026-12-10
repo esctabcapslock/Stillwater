@@ -60,13 +60,8 @@ struct VideoThumbnail: View {
                     if let stored = await spineThumbnail() {
                         thumbnailView = StaticSpineImageView(image: stored)
                     }
-                } else if let url {
-                    let asset = AVURLAsset(url: url)
-                    let generator = AVAssetImageGenerator(asset: asset)
-                    generator.appliesPreferredTrackTransform = true
-                    if let cgImage = try? await generator.image(at: .zero).image {
-                        image = NSImage(cgImage: cgImage, size: .zero)
-                    }
+                } else if let url, let cgImage = await VideoFrameSelector.representativeFrame(for: url) {
+                    image = NSImage(cgImage: cgImage, size: .zero)
                 }
             }
         }

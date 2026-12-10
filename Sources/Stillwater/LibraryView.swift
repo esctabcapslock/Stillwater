@@ -98,12 +98,14 @@ struct LibraryView: View {
     private var detail: some View {
         HStack(spacing: 0) {
             gallery
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let wallpaper = inspectedWallpaper {
                 Divider()
                 inspector(for: wallpaper)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: inspectedID)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
         .safeAreaInset(edge: .bottom, spacing: 0) { statusBar }
     }
