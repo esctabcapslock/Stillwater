@@ -231,7 +231,8 @@ final class DesktopWallpaperManager {
             let adapter = try SpineRuntimeRegistry.adapter(for: skeletonURL)
             runtimeVersion = adapter.runtimeVersion
             // Only the desktop window uses upscaled pages; previews and thumbnails stay small and cheap.
-            let displayAtlasURL = await SpineAtlasUpscaler.resolvedAtlasURL(atlasURL)
+            let atlasResolution = await SpineAtlasUpscaler.resolvedAtlas(atlasURL)
+            let displayAtlasURL = atlasResolution.url
             for screen in NSScreen.screens {
                 let runtimeView = try await adapter.makeView(
                     atlasURL: displayAtlasURL,
@@ -259,6 +260,7 @@ final class DesktopWallpaperManager {
             windows = createdWindows
             pendingSpineLoadID = nil
             SpineAtlasUpscaler.removeTemporaryFiles(keeping: displayAtlasURL)
+            reportUpscaleFailure(atlasResolution)
             createdWindows.values.forEach { $0.orderFrontRegardless() }
         } catch {
             guard pendingSpineLoadID == requestID else { return }
@@ -273,6 +275,15 @@ final class DesktopWallpaperManager {
                 )
             )
         }
+    }
+
+    private func reportUpscaleFailure(_ resolution: SpineAtlasUpscaler.Resolution) {
+        guard let failure = resolution.failure else { return }
+        onPlaybackError?(NSError(
+            domain: "Stillwater.Upscale",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "Upscaling failed, so the original resolution is shown: \(failure)"]
+        ))
     }
 
     func closeAll() {

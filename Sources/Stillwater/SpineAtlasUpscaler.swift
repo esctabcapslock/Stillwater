@@ -160,6 +160,9 @@ struct PremultipliedImage {
 enum SpineAtlasUpscaler {
     /// Runs one upscale at a time because each page needs several hundred megabytes of working memory.
     private static let lock = NSLock()
+    /// Folders being written right now; cleanup must not delete them.
+    private static var activeDirectories = Set<URL>()
+    private static let activeLock = NSLock()
 
     /// Upscaled pages live here only while a desktop window uses them; nothing is cached across launches.
     private static var temporaryRoot: URL {
@@ -172,28 +175,32 @@ enum SpineAtlasUpscaler {
         let entries = (try? FileManager.default.contentsOfDirectory(
             at: temporaryRoot, includingPropertiesForKeys: nil
         )) ?? []
-        for entry in entries where entry.standardizedFileURL != keep {
+        activeLock.lock()
+        let active = activeDirectories
+        activeLock.unlock()
+        for entry in entries where entry.standardizedFileURL != keep && !active.contains(entry.standardizedFileURL) {
             try? FileManager.default.removeItem(at: entry)
         }
     }
 
-    /// Returns the atlas to load for the current settings, upscaling off the main actor when enabled.
-    static func resolvedAtlasURL(_ atlasURL: URL) async -> URL {
-        let mode = SpineRenderingSettings.upscaleMode
-        guard mode != .off else { return atlasURL }
-        return await Task.detached(priority: .userInitiated) {
-            upscaledAtlasURL(for: atlasURL, mode: mode)
-        }.value
+    /// Atlas to load for the current settings, plus a message when upscaling failed and the original is used.
+    struct Resolution {
+        let url: URL
+        let failure: String?
     }
 
-    /// Returns the upscaled atlas URL, or `atlasURL` itself when upscaling fails.
-    static func upscaledAtlasURL(for atlasURL: URL, mode: SpineUpscaleMode) -> URL {
-        do {
-            return try makeUpscaledAtlas(for: atlasURL, mode: mode)
-        } catch {
-            NSLog("Atlas upscale failed, using original: %@", String(describing: error))
-            return atlasURL
-        }
+    /// Upscales off the main actor when enabled; falls back to the original atlas on failure.
+    static func resolvedAtlas(_ atlasURL: URL) async -> Resolution {
+        let mode = SpineRenderingSettings.upscaleMode
+        guard mode != .off else { return Resolution(url: atlasURL, failure: nil) }
+        return await Task.detached(priority: .userInitiated) {
+            do {
+                return try Resolution(url: makeUpscaledAtlas(for: atlasURL, mode: mode), failure: nil)
+            } catch {
+                NSLog("Atlas upscale failed, using original: %@", String(describing: error))
+                return Resolution(url: atlasURL, failure: error.localizedDescription)
+            }
+        }.value
     }
 
     private static func makeUpscaledAtlas(for atlasURL: URL, mode: SpineUpscaleMode) throws -> URL {
@@ -218,6 +225,14 @@ enum SpineAtlasUpscaler {
         }
 
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        activeLock.lock()
+        activeDirectories.insert(directory.standardizedFileURL)
+        activeLock.unlock()
+        defer {
+            activeLock.lock()
+            activeDirectories.remove(directory.standardizedFileURL)
+            activeLock.unlock()
+        }
         do {
             for name in pageNames {
                 let page = try PremultipliedImage.load(from: sourceDirectory.appendingPathComponent(name))
