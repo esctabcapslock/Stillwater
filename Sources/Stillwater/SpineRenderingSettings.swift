@@ -69,7 +69,7 @@ extension SpineUpscaleMode {
 /// Whether the desktop wallpaper is currently showing upscaled atlas pages.
 enum SpineUpscaleStatus: Equatable {
     case off
-    case processing(String)
+    case processing(name: String, fraction: Double, remaining: TimeInterval?)
     case applied(String)
     case failed(String)
 }
@@ -82,10 +82,10 @@ struct SpineUpscaleStatusLabel: View {
         switch status {
         case .off:
             EmptyView()
-        case let .processing(name):
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text("Upscaling: \(name)…")
+        case let .processing(name, fraction, remaining):
+            HStack(spacing: 8) {
+                ProgressView(value: fraction).frame(width: 120)
+                Text(progressText(name: name, fraction: fraction, remaining: remaining))
             }
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -99,6 +99,12 @@ struct SpineUpscaleStatusLabel: View {
                 .foregroundStyle(.red)
         }
     }
+}
+
+private func progressText(name: String, fraction: Double, remaining: TimeInterval?) -> String {
+    var text = "Upscaling \(name): \(Int(fraction * 100))%"
+    if let remaining, remaining >= 1 { text += " · about \(Int(remaining.rounded())) s left" }
+    return text
 }
 
 struct SettingsView: View {

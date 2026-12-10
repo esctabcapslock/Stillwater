@@ -30,13 +30,23 @@ final class CoreMLTileUpscaler {
     }
 
     /// Replaces color in `result` (already `scale` times larger than `source`) with model output.
-    func refine(result: inout PremultipliedImage, from source: PremultipliedImage) throws {
+    func refine(
+        result: inout PremultipliedImage,
+        from source: PremultipliedImage,
+        progress: (Double) -> Void = { _ in }
+    ) throws {
         let size = inputSize, margin = Self.margin, core = size - 2 * margin, scale = Self.scale
         precondition(result.width == source.width * scale && result.height == source.height * scale)
         var window = [UInt8](repeating: 0, count: size * size * 4)
         let color = source.bledStraightColor()
+        let totalTiles = Double(((source.width + core - 1) / core) * ((source.height + core - 1) / core))
+        var finishedTiles = 0.0
         for tileY in stride(from: 0, to: source.height, by: core) {
             for tileX in stride(from: 0, to: source.width, by: core) {
+                defer {
+                    finishedTiles += 1
+                    progress(finishedTiles / totalTiles)
+                }
                 let coreWidth = min(core, source.width - tileX), coreHeight = min(core, source.height - tileY)
                 guard source.hasVisiblePixels(
                     originX: tileX - margin, originY: tileY - margin,

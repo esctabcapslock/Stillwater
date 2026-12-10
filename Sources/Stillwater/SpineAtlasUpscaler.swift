@@ -190,12 +190,16 @@ enum SpineAtlasUpscaler {
     }
 
     /// Upscales off the main actor when enabled; falls back to the original atlas on failure.
-    static func resolvedAtlas(_ atlasURL: URL) async -> Resolution {
+    static func resolvedAtlas(
+        _ atlasURL: URL,
+        progress: @escaping @Sendable (Double) -> Void = { _ in }
+    ) async -> Resolution {
         let mode = SpineRenderingSettings.upscaleMode
         guard mode != .off else { return Resolution(url: atlasURL, failure: nil) }
         return await Task.detached(priority: .userInitiated) {
             do {
-                return try Resolution(url: makeUpscaledAtlas(for: atlasURL, mode: mode), failure: nil)
+                let url = try makeUpscaledAtlas(for: atlasURL, mode: mode, progress: progress)
+                return Resolution(url: url, failure: nil)
             } catch {
                 NSLog("Atlas upscale failed, using original: %@", String(describing: error))
                 return Resolution(url: atlasURL, failure: error.localizedDescription)
@@ -203,7 +207,11 @@ enum SpineAtlasUpscaler {
         }.value
     }
 
-    private static func makeUpscaledAtlas(for atlasURL: URL, mode: SpineUpscaleMode) throws -> URL {
+    private static func makeUpscaledAtlas(
+        for atlasURL: URL,
+        mode: SpineUpscaleMode,
+        progress: (Double) -> Void
+    ) throws -> URL {
         lock.lock()
         defer { lock.unlock() }
         let atlasText = try String(contentsOf: atlasURL, encoding: .utf8)
@@ -234,11 +242,15 @@ enum SpineAtlasUpscaler {
             activeLock.unlock()
         }
         do {
-            for name in pageNames {
+            let pageCount = Double(pageNames.count)
+            for (index, name) in pageNames.enumerated() {
                 let page = try PremultipliedImage.load(from: sourceDirectory.appendingPathComponent(name))
                 var result = try page.lanczos(factor: mode.factor)
-                try tileUpscaler?.refine(result: &result, from: page)
+                try tileUpscaler?.refine(result: &result, from: page) { fraction in
+                    progress((Double(index) + fraction) / pageCount)
+                }
                 try result.writePNG(to: directory.appendingPathComponent(name))
+                progress(Double(index + 1) / pageCount)
             }
             try rewrite(atlasText, factor: mode.factor).write(to: outputAtlas, atomically: true, encoding: .utf8)
         } catch {

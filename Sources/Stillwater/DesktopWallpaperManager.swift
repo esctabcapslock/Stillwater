@@ -233,12 +233,10 @@ final class DesktopWallpaperManager {
             let adapter = try SpineRuntimeRegistry.adapter(for: skeletonURL)
             runtimeVersion = adapter.runtimeVersion
             // Only the desktop window uses upscaled pages; previews and thumbnails stay small and cheap.
-            let upscaleMode = beginUpscaleStatus()
-            let atlasResolution = await SpineAtlasUpscaler.resolvedAtlas(atlasURL)
-            let displayAtlasURL = atlasResolution.url
+            let (atlasResolution, upscaleMode) = await resolveDisplayAtlas(atlasURL)
             for screen in NSScreen.screens {
                 let runtimeView = try await adapter.makeView(
-                    atlasURL: displayAtlasURL,
+                    atlasURL: atlasResolution.url,
                     skeletonURL: skeletonURL,
                     placement: placement,
                     viewportSize: screen.frame.size,
@@ -341,10 +339,34 @@ extension DesktopWallpaperManager {
         return report.count > 1
     }
 
+    private func resolveDisplayAtlas(_ atlasURL: URL) async -> (SpineAtlasUpscaler.Resolution, SpineUpscaleMode) {
+        let mode = beginUpscaleStatus()
+        let resolution = await SpineAtlasUpscaler.resolvedAtlas(
+            atlasURL, progress: makeUpscaleProgressReporter(mode: mode)
+        )
+        return (resolution, mode)
+    }
+
     private func beginUpscaleStatus() -> SpineUpscaleMode {
         let mode = SpineRenderingSettings.upscaleMode
-        if mode != .off { onUpscaleStatus?(.processing(mode.displayName)) }
+        if mode != .off { onUpscaleStatus?(.processing(name: mode.displayName, fraction: 0, remaining: nil)) }
         return mode
+    }
+
+    /// Returns a thread-safe callback that forwards progress to the main actor, at most once per percent.
+    private func makeUpscaleProgressReporter(mode: SpineUpscaleMode) -> @Sendable (Double) -> Void {
+        let name = mode.displayName
+        let start = Date()
+        let lastPercent = LockedValue(-1)
+        return { [weak self] fraction in
+            let percent = Int(fraction * 100)
+            guard lastPercent.exchange(percent) != percent else { return }
+            let elapsed = Date().timeIntervalSince(start)
+            let remaining: TimeInterval? = fraction > 0.03 ? elapsed / fraction * (1 - fraction) : nil
+            Task { @MainActor in
+                self?.onUpscaleStatus?(.processing(name: name, fraction: fraction, remaining: remaining))
+            }
+        }
     }
 
     /// Deletes superseded temporary pages, then publishes whether upscaling was applied.
@@ -360,5 +382,22 @@ extension DesktopWallpaperManager {
             code: 1,
             userInfo: [NSLocalizedDescriptionKey: "Upscaling failed, so the original resolution is shown: \(failure)"]
         ))
+    }
+}
+
+/// Small lock-protected value so background threads can share a counter.
+private final class LockedValue: @unchecked Sendable {
+    private var value: Int
+    private let lock = NSLock()
+
+    init(_ value: Int) { self.value = value }
+
+    /// Stores `newValue` and returns the previous value.
+    func exchange(_ newValue: Int) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        let old = value
+        value = newValue
+        return old
     }
 }
