@@ -2,12 +2,12 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Small JPEG thumbnails of the first rendered frame, so library tiles do not need a live Spine view.
+/// Small HEIC thumbnails of the first rendered frame, captured at the widest camera, so library tiles do not need a live Spine view.
 enum SpineThumbnailStore {
-    static let width = 800
+    static let width = 2400
     /// Thumbnails are rendered zoomed out to this placement scale so later shrinking still finds art.
-    static let captureScale: CGFloat = 0.6
-    private static let version = "v2"
+    static let captureScale: CGFloat = 0.25
+    private static let version = "v5"
 
     static var directory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -16,7 +16,7 @@ enum SpineThumbnailStore {
 
     static func url(for id: UUID, animation: String) -> URL {
         let safe = animation.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "default"
-        return directory.appendingPathComponent("\(id.uuidString)-\(version)-\(safe).jpg")
+        return directory.appendingPathComponent("\(id.uuidString)-\(version)-\(safe).heic")
     }
 
     /// Deletes every stored thumbnail of one wallpaper (one file per animation).
@@ -52,7 +52,7 @@ enum SpineThumbnailStore {
         return ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .file)
     }
 
-    /// Downscales `frame` to `width` pixels over a dark background and writes it as JPEG.
+    /// Downscales `frame` to `width` pixels over a dark background and writes it as HEIC.
     /// Returns false when the frame is still fully transparent (nothing rendered yet).
     static func write(frame: CGImage, to url: URL) -> Bool {
         let height = max(1, Int((Double(frame.height) * Double(width) / Double(frame.width)).rounded()))
@@ -67,9 +67,9 @@ enum SpineThumbnailStore {
         context.draw(frame, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let flattened = context.makeImage(), hasVisibleContent(frame) else { return false }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        guard let target = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+        guard let target = CGImageDestinationCreateWithURL(url as CFURL, UTType.heic.identifier as CFString, 1, nil)
         else { return false }
-        CGImageDestinationAddImage(target, flattened, [kCGImageDestinationLossyCompressionQuality: 0.6] as CFDictionary)
+        CGImageDestinationAddImage(target, flattened, [kCGImageDestinationLossyCompressionQuality: 0.45] as CFDictionary)
         return CGImageDestinationFinalize(target)
     }
 
@@ -110,7 +110,7 @@ final class SpineThumbnailService {
         defer { release() }
         guard let view = await makePreview() else { return nil }
         let screen = NSScreen.main?.frame.size ?? CGSize(width: 1280, height: 720)
-        let size = CGSize(width: 480, height: 480 * screen.height / max(1, screen.width))
+        let size = CGSize(width: 1200, height: 1200 * screen.height / max(1, screen.width))
         let window = view.window == nil ? SpinePreviewCapture.hostOffscreen(view, size: size) : nil
         if window != nil {
             (view as? SpinePlacementUpdating)?.updatePlacement(SpinePlacement(scale: SpineThumbnailStore.captureScale))
