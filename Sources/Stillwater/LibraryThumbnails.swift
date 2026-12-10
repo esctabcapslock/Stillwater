@@ -10,9 +10,12 @@ struct VideoThumbnail: View {
     let releaseSpinePreview: () -> Void
     let spinePlacement: SpinePlacement
     let spineAnimation: String
+    let desktopTime: () -> Double?
+    let syncSpinePreview: (NSView) -> Void
     @State private var spineView: NSView?
     @State private var thumbnailView: NSView?
     @State private var image: NSImage?
+    @State private var hoverImage: NSImage?
     @State private var isOnScreen = false
     @State private var hoverTask: Task<Void, Never>?
 
@@ -25,8 +28,8 @@ struct VideoThumbnail: View {
                         placement: spinePlacement,
                         referenceSize: NSScreen.main?.frame.size ?? CGSize(width: 1280, height: 720)
                     )
-                } else if let image {
-                    Image(nsImage: image)
+                } else if let shown = hoverImage ?? image {
+                    Image(nsImage: shown)
                         .resizable()
                         .scaledToFill()
                 } else {
@@ -52,8 +55,11 @@ struct VideoThumbnail: View {
                 releaseSpinePreview()
             }
             .onHover { hovering in
-                guard kind.isSpine else { return }
-                setHovering(hovering)
+                if kind.isSpine {
+                    setHovering(hovering)
+                } else {
+                    showDesktopFrame(hovering)
+                }
             }
             .task(id: taskID) {
                 if kind.isSpine {
@@ -69,6 +75,19 @@ struct VideoThumbnail: View {
 
     private var taskID: String {
         "\(url?.absoluteString ?? (kind.isSpine ? "spine" : "none")):\(spineAnimation):\(thumbnailGeneration)"
+    }
+
+    /// While hovering the on-desktop video, show the frame it is playing right now.
+    private func showDesktopFrame(_ hovering: Bool) {
+        hoverTask?.cancel()
+        guard hovering, let url, let time = desktopTime() else {
+            hoverImage = nil
+            return
+        }
+        hoverTask = Task {
+            guard let frame = await VideoFrameSelector.frame(for: url, at: time), !Task.isCancelled else { return }
+            hoverImage = NSImage(cgImage: frame, size: .zero)
+        }
     }
 
     /// Starts the live Spine view shortly after the pointer enters the tile and releases it on exit.
@@ -88,6 +107,7 @@ struct VideoThumbnail: View {
                 return
             }
             spineView = preview
+            if let preview { syncSpinePreview(preview) }
         }
     }
 }

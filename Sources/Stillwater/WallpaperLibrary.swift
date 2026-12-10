@@ -1006,6 +1006,26 @@ final class WallpaperLibrary: ObservableObject {
         }
     }
 
+    /// Where the desktop wallpaper currently is, when `wallpaper` is the one on the desktop.
+    func desktopPlaybackTime(for wallpaper: Wallpaper) -> Double? {
+        activeWallpaperID == wallpaper.id ? desktopManager.playbackPosition?.time : nil
+    }
+
+    /// Starts a hover preview of the on-desktop Spine wallpaper at the desktop's current animation time.
+    func syncPreviewToDesktop(_ view: NSView, wallpaper: Wallpaper) {
+        guard let time = desktopPlaybackTime(for: wallpaper),
+              let host = view as? SpineInteractionHostView else { return }
+        Task { @MainActor in
+            for _ in 0 ..< 20 {
+                if host.playback?.position() != nil {
+                    host.playback?.seek(time)
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+    }
+
     /// Drops the cached preview of a thumbnail that left the screen so only visible tiles run a Spine view.
     func releaseSpinePreview(for wallpaper: Wallpaper) {
         spinePreviewCache.removeValue(forKey: wallpaper.id)

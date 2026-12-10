@@ -32,6 +32,16 @@ enum VideoFrameSelector {
         return best?.image
     }
 
+    /// The frame at `seconds`, used to show where playback currently is.
+    static func frame(for url: URL, at seconds: Double) async -> CGImage? {
+        let asset = AVURLAsset(url: url)
+        let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        let image = try? await makeGenerator(for: asset).image(at: time).image
+        if let image, brightness(of: image) >= brightEnough { return image }
+        let retry = try? await makeTaggedGenerator(for: asset).image(at: time).image
+        return [image, retry].compactMap { $0 }.max { brightness(of: $0) < brightness(of: $1) }
+    }
+
     private static func makeGenerator(for asset: AVURLAsset) -> AVAssetImageGenerator {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true

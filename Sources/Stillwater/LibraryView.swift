@@ -189,6 +189,8 @@ struct LibraryView: View {
             spineThumbnail: thumbnail,
             thumbnailGeneration: library.thumbnailGeneration,
             releaseSpinePreview: releasePreview,
+            desktopTime: { library.desktopPlaybackTime(for: wallpaper) },
+            syncSpinePreview: { library.syncPreviewToDesktop($0, wallpaper: wallpaper) },
             isInspected: inspectedID == wallpaper.id,
             toggleInspector: { inspectedID = inspectedID == wallpaper.id ? nil : wallpaper.id },
             apply: { library.apply(wallpaper) },
@@ -251,6 +253,8 @@ private struct WallpaperTile: View {
     let spineThumbnail: () async -> NSImage?
     let thumbnailGeneration: Int
     let releaseSpinePreview: () -> Void
+    let desktopTime: () -> Double?
+    let syncSpinePreview: (NSView) -> Void
     let isInspected: Bool
     let toggleInspector: () -> Void
     let apply: () -> Void
@@ -331,7 +335,9 @@ private struct WallpaperTile: View {
                 let placement = wallpaper.spinePlacement(for: wallpaper.selectedSpineAnimation)
                 return SpinePlacement(scale: placement.scale, offsetX: placement.offsetX, offsetY: placement.offsetY)
             }(),
-            spineAnimation: wallpaper.selectedSpineAnimation
+            spineAnimation: wallpaper.selectedSpineAnimation,
+            desktopTime: desktopTime,
+            syncSpinePreview: syncSpinePreview
         )
         .aspectRatio(16 / 10, contentMode: .fit)
         .frame(maxWidth: .infinity)
