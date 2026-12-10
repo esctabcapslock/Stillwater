@@ -1,0 +1,20 @@
+included:
+  - Sources
+  - Tests
+excluded:
+  - .build
+  - DerivedData
+  - build
+line_length:
+  warning: 120
+  error: 160
+identifier_name:
+  min_length:
+    warning: 2
+    error: 1
+type_body_length:
+  warning: 300
+  error: 400
+file_length:
+  warning: 500
+  error: 700

@@ -1,0 +1,861 @@
+import AppKit
+import Foundation
+import UniformTypeIdentifiers
+
+// swiftlint:disable file_length
+enum WallpaperKind: String, Codable {
+    case video
+    case spine
+    case interactionSpine = "interaction_spine"
+
+    var isSpine: Bool { self != .video }
+
+    var displayName: String {
+        switch self {
+        case .video: String(localized: "Video")
+        case .spine: String(localized: "Spine")
+        case .interactionSpine: String(localized: "Interaction Spine")
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        if let kind = Self(rawValue: value) {
+            self = kind
+        } else if Self.isLegacyInteractionKind(value) {
+            self = .interactionSpine
+        } else {
+            throw try DecodingError.dataCorruptedError(
+                in: decoder.singleValueContainer(),
+                debugDescription: "Unsupported wallpaper kind."
+            )
+        }
+    }
+
+    private static func isLegacyInteractionKind(_ value: String) -> Bool {
+        value.localizedCaseInsensitiveContains("lobby") && value.localizedCaseInsensitiveContains("spine")
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+struct SpineAnimationPlacement: Codable, Equatable {
+    var scale = 1.0
+    var offsetX = 0.0
+    var offsetY = 0.0
+}
+
+struct Wallpaper: Identifiable, Codable, Equatable {
+    var id: UUID
+    var title: String
+    var bookmark: Data
+    var addedAt: Date
+    var kind: WallpaperKind = .video
+    var atlasBookmark: Data?
+    var lobbyProfileBookmark: Data?
+    var audioEnabled = false
+    var subtitlesEnabled = false
+    var spineScale = 1.0
+    var spineOffsetX = 0.0
+    var spineOffsetY = 0.0
+    var spinePlacementsByAnimation: [String: SpineAnimationPlacement] = [:]
+    var spineAnimation = ""
+    var spineAnimations: [SpineAnimationInfo] = []
+    var spineSupportsPointerInteraction = false
+    var spineInteractionTargetBone: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case bookmark
+        case addedAt
+        case kind
+        case atlasBookmark
+        case lobbyProfileBookmark
+        case audioEnabled
+        case subtitlesEnabled
+        case spineScale
+        case spineOffsetX
+        case spineOffsetY
+        case spinePlacementsByAnimation
+        case spineAnimation
+        case spineAnimations
+        case spineSupportsPointerInteraction
+        case spineInteractionTargetBone
+    }
+
+    init(url: URL) throws {
+        id = UUID()
+        title = url.deletingPathExtension().lastPathComponent
+        let hasScopedAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if hasScopedAccess { url.stopAccessingSecurityScopedResource() }
+        }
+        do {
+            bookmark = try url.bookmarkData(
+                options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+        } catch {
+            bookmark = try url.bookmarkData(
+                options: [],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+        }
+        addedAt = .now
+    }
+
+    init(skeletonURL: URL, atlasURL: URL, lobbyProfileURL: URL? = nil) throws {
+        id = UUID()
+        title = skeletonURL.deletingPathExtension().lastPathComponent
+        kind = lobbyProfileURL == nil ? .spine : .interactionSpine
+        let skeletonHasAccess = skeletonURL.startAccessingSecurityScopedResource()
+        let atlasHasAccess = atlasURL.startAccessingSecurityScopedResource()
+        let profileHasAccess = lobbyProfileURL?.startAccessingSecurityScopedResource() ?? false
+        defer {
+            if skeletonHasAccess { skeletonURL.stopAccessingSecurityScopedResource() }
+            if atlasHasAccess { atlasURL.stopAccessingSecurityScopedResource() }
+            if profileHasAccess { lobbyProfileURL?.stopAccessingSecurityScopedResource() }
+        }
+        bookmark = try Self.makeBookmark(for: skeletonURL)
+        atlasBookmark = try Self.makeBookmark(for: atlasURL)
+        lobbyProfileBookmark = try lobbyProfileURL.map(Self.makeBookmark(for:))
+        addedAt = .now
+    }
+
+    private static func makeBookmark(for url: URL) throws -> Data {
+        do {
+            return try url.bookmarkData(
+                options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+        } catch {
+            return try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        }
+    }
+
+    static func makeProfileBookmark(for url: URL) throws -> Data { try makeBookmark(for: url) }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        bookmark = try container.decode(Data.self, forKey: .bookmark)
+        addedAt = try container.decode(Date.self, forKey: .addedAt)
+        kind = try container.decodeIfPresent(WallpaperKind.self, forKey: .kind) ?? .video
+        atlasBookmark = try container.decodeIfPresent(Data.self, forKey: .atlasBookmark)
+        lobbyProfileBookmark = try container.decodeIfPresent(Data.self, forKey: .lobbyProfileBookmark)
+        audioEnabled = try container.decodeIfPresent(Bool.self, forKey: .audioEnabled) ?? false
+        subtitlesEnabled = try container.decodeIfPresent(Bool.self, forKey: .subtitlesEnabled) ?? false
+        spineScale = try container.decodeIfPresent(Double.self, forKey: .spineScale) ?? 1
+        spineOffsetX = try container.decodeIfPresent(Double.self, forKey: .spineOffsetX) ?? 0
+        spineOffsetY = try container.decodeIfPresent(Double.self, forKey: .spineOffsetY) ?? 0
+        spineAnimation = try container.decodeIfPresent(String.self, forKey: .spineAnimation) ?? ""
+        spinePlacementsByAnimation = try container.decodeIfPresent(
+            [String: SpineAnimationPlacement].self,
+            forKey: .spinePlacementsByAnimation
+        ) ?? [:]
+        if spinePlacementsByAnimation.isEmpty, !spineAnimation.isEmpty {
+            spinePlacementsByAnimation[spineAnimation] = SpineAnimationPlacement(
+                scale: spineScale,
+                offsetX: spineOffsetX,
+                offsetY: spineOffsetY
+            )
+        }
+        if let animations = try? container.decode([SpineAnimationInfo].self, forKey: .spineAnimations) {
+            spineAnimations = animations
+        } else if let legacyNames = try? container.decode([String].self, forKey: .spineAnimations) {
+            spineAnimations = legacyNames.map { SpineAnimationInfo(name: $0, duration: 0) }
+        } else {
+            spineAnimations = []
+        }
+        spineSupportsPointerInteraction = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .spineSupportsPointerInteraction
+        ) ?? false
+        spineInteractionTargetBone = try container.decodeIfPresent(String.self, forKey: .spineInteractionTargetBone)
+    }
+
+    func spinePlacement(for animation: String) -> SpineAnimationPlacement {
+        spinePlacementsByAnimation[animation] ?? SpineAnimationPlacement()
+    }
+
+    var selectedSpineAnimation: String {
+        spineAnimation.isEmpty ? spineAnimations.first?.name ?? "" : spineAnimation
+    }
+}
+
+@MainActor
+// swiftlint:disable:next type_body_length
+final class WallpaperLibrary: ObservableObject {
+    @Published private(set) var wallpapers: [Wallpaper] = []
+    @Published private(set) var activeWallpaperID: UUID?
+    @Published private(set) var isSpineDragging = false
+    @Published private(set) var spineInteractionEnabled =
+        UserDefaults.standard.object(forKey: "Stillwater.spineInteractionEnabled") as? Bool ?? false
+    @Published private(set) var spineDebugMode = UserDefaults.standard.bool(forKey: "Stillwater.spineDebugMode")
+    @Published var errorMessage: String?
+
+    private let storageURL: URL
+    private let desktopManager = DesktopWallpaperManager()
+    private var didStart = false
+    private var spinePreviewCache: [UUID: NSView] = [:]
+    private var forcedDebugPreviewIDs = Set<UUID>()
+    private var temporaryCaptureWallpaperIDs = Set<UUID>()
+
+    init() {
+        let support = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        )[0]
+        let directory = support.appendingPathComponent("Stillwater", isDirectory: true)
+        storageURL = directory.appendingPathComponent("Library.json")
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        desktopManager.setSpineDebugMode(spineDebugMode)
+        desktopManager.onPlaybackError = { [weak self] error in
+            if let diagnostic = error as? SpineDiagnosticError {
+                self?.errorMessage = diagnostic.userFacingMessage
+            } else {
+                self?.errorMessage = error.localizedDescription
+            }
+        }
+        desktopManager.onInteractionStateChange = { [weak self] isDragging in
+            self?.isSpineDragging = isDragging
+        }
+        desktopManager.onDesktopPointerChange = { [weak self] position in
+            guard let self,
+                  let activeWallpaperID,
+                  let preview = spinePreviewCache[activeWallpaperID] as? SpineDesktopPointerMarkerUpdating
+            else { return }
+            preview.updateDesktopPointerMarker(at: position)
+        }
+        load()
+        desktopManager.setSpineInteractionEnabled(spineInteractionEnabled)
+    }
+
+    func startIfNeeded() {
+        guard !didStart else { return }
+        didStart = true
+        if let captureDirectory = Self.batchCaptureDirectoryFromArguments() {
+            let sampleDirectories = Self.batchCaptureSampleDirectoriesFromArguments()
+            Task { @MainActor [weak self] in
+                await self?.exportInteractionPreviewBatch(
+                    to: captureDirectory,
+                    sampleDirectories: sampleDirectories
+                )
+            }
+            return
+        }
+        if let captureRequest = Self.sampleCaptureRequestFromArguments() {
+            Task { @MainActor [weak self] in
+                await self?.exportInteractionSamples(
+                    [captureRequest.sampleDirectory],
+                    to: captureRequest.outputURL.deletingLastPathComponent(),
+                    outputURLs: [captureRequest.outputURL]
+                )
+            }
+            return
+        }
+        if let first = wallpapers.first {
+            apply(first)
+        }
+        if let captureURL = Self.captureOutputURLFromArguments() {
+            Task { @MainActor [weak self] in
+                await self?.exportPreviewCaptureWhenReady(to: captureURL)
+            }
+        }
+    }
+
+    func exportDebugCapture() {
+        guard let wallpaper = debugCaptureTarget else {
+            errorMessage = "Apply a Spine wallpaper before exporting a debug capture."
+            return
+        }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = "\(wallpaper.title)-Debug.png"
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            Task { @MainActor in
+                await self?.exportPreviewCapture(wallpaperID: wallpaper.id, to: url)
+            }
+        }
+    }
+
+    private func exportPreviewCaptureWhenReady(to url: URL) async {
+        writeCaptureStatus("Waiting for a rendered Spine preview.", to: url)
+        for _ in 0 ..< 120 {
+            if let wallpaper = debugCaptureTarget {
+                writeCaptureStatus("Capturing preview: \(wallpaper.title)", to: url)
+                let succeeded = await exportPreviewCapture(wallpaperID: wallpaper.id, to: url)
+                writeCaptureStatus(
+                    succeeded ? "Capture exported." : "Capture failed.",
+                    to: url
+                )
+                NSApplication.shared.terminate(nil)
+                return
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        errorMessage = "Timed out waiting for the Spine preview before capture."
+        writeCaptureStatus("No rendered Spine preview became available.", to: url)
+        NSLog("Debug preview export failed: preview view did not become ready")
+        NSApplication.shared.terminate(nil)
+    }
+
+    private func exportInteractionPreviewBatch(to directory: URL, sampleDirectories: [URL]?) async {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let candidates = sampleDirectories ?? interactionBatchCandidates()
+            let outputs = candidates.map {
+                directory.appendingPathComponent(Self.safeCaptureFileName($0.lastPathComponent) + ".png")
+            }
+            await exportInteractionSamples(candidates, to: directory, outputURLs: outputs)
+        } catch {
+            NSLog("Interaction preview batch failed: %@", String(reflecting: error))
+            NSApplication.shared.terminate(nil)
+        }
+    }
+
+    private func exportInteractionSamples(
+        _ sampleDirectories: [URL],
+        to outputDirectory: URL,
+        outputURLs: [URL]
+    ) async {
+        var results: [String] = []
+        for (index, directory) in sampleDirectories.enumerated() where outputURLs.indices.contains(index) {
+            await results.append(exportInteractionSample(from: directory, to: outputURLs[index]))
+        }
+        try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        try? results.joined(separator: "\n").write(
+            to: outputDirectory.appendingPathComponent("manifest.txt"),
+            atomically: true,
+            encoding: .utf8
+        )
+        NSLog("Interaction preview batch exported: %@", outputDirectory.path)
+        NSApplication.shared.terminate(nil)
+    }
+
+    private func exportInteractionSample(from directory: URL, to outputURL: URL) async -> String {
+        do {
+            var wallpaper = try makeInteractionWallpaper(from: directory)
+            let profileURL = wallpaper.lobbyProfileBookmark.flatMap { try? resolveBookmark($0) }
+            let profile = profileURL.flatMap { try? LobbyInteractionProfile.load(from: $0) }
+            let idleAnimation = profile?.idleAnimationName
+            if let idleAnimation {
+                wallpaper.spineAnimation = idleAnimation
+            }
+            temporaryCaptureWallpaperIDs.insert(wallpaper.id)
+            forcedDebugPreviewIDs.insert(wallpaper.id)
+            wallpapers.insert(wallpaper, at: 0)
+            activeWallpaperID = wallpaper.id
+            var captured = false
+            for _ in 0 ..< 120 {
+                if spinePreviewCache[wallpaper.id] != nil {
+                    captured = await exportPreviewCapture(wallpaperID: wallpaper.id, to: outputURL)
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            spinePreviewCache.removeValue(forKey: wallpaper.id)
+            forcedDebugPreviewIDs.remove(wallpaper.id)
+            temporaryCaptureWallpaperIDs.remove(wallpaper.id)
+            wallpapers.removeAll { $0.id == wallpaper.id }
+            activeWallpaperID = nil
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            return "\(wallpaper.title): \(captured ? "exported" : "preview unavailable")"
+        } catch {
+            return "\(directory.lastPathComponent): \(String(reflecting: error))"
+        }
+    }
+
+    private func makeInteractionWallpaper(from directory: URL) throws -> Wallpaper {
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        guard let skeletonURL = files.first(where: { $0.pathExtension.lowercased() == "skel" }),
+              let atlasURL = files.first(where: {
+                  $0.pathExtension.lowercased() == "atlas"
+                      && $0.deletingPathExtension().lastPathComponent
+                      == skeletonURL.deletingPathExtension().lastPathComponent
+              }),
+              let profileURL = LobbyInteractionProfile.discover(for: skeletonURL)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        return try Wallpaper(skeletonURL: skeletonURL, atlasURL: atlasURL, lobbyProfileURL: profileURL)
+    }
+
+    private static func safeCaptureFileName(_ title: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        let result = title.unicodeScalars.map { allowed.contains($0) ? String($0) : "_" }.joined()
+        return result.isEmpty ? "interaction-preview" : result
+    }
+
+    private func interactionBatchCandidates() -> [URL] {
+        let sampleRoot = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("data", isDirectory: true)
+        let folders = (try? FileManager.default.contentsOfDirectory(
+            at: sampleRoot,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ))?.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent } ?? []
+
+        var samples: [URL] = []
+        let firstInteraction = wallpapers.first(where: { $0.kind == .interactionSpine })
+        let firstSkeleton = firstInteraction.flatMap { try? resolveBookmark($0.bookmark) }
+        if let firstSkeleton {
+            samples.append(firstSkeleton.deletingLastPathComponent().standardizedFileURL)
+        }
+        var seen = Set(samples.map(\.path))
+        for folder in folders {
+            guard let files = try? FileManager.default.contentsOfDirectory(
+                      at: folder,
+                      includingPropertiesForKeys: nil
+                  ),
+                  let skeletonURL = files.first(where: { $0.pathExtension.lowercased() == "skel" }),
+                  files.contains(where: {
+                      $0.pathExtension.lowercased() == "atlas"
+                          && $0.deletingPathExtension().lastPathComponent
+                          == skeletonURL.deletingPathExtension().lastPathComponent
+                  }),
+                  LobbyInteractionProfile.discover(for: skeletonURL) != nil,
+                  seen.insert(folder.standardizedFileURL.path).inserted else { continue }
+            samples.append(folder)
+            if samples.count == 5 { return samples }
+        }
+
+        for wallpaper in wallpapers where wallpaper.kind == .interactionSpine {
+            guard let skeletonURL = try? resolveBookmark(wallpaper.bookmark) else { continue }
+            let folder = skeletonURL.deletingLastPathComponent().standardizedFileURL
+            guard seen.insert(folder.path).inserted else { continue }
+            samples.append(folder)
+            if samples.count == 5 { break }
+        }
+        return samples
+    }
+
+    private var debugCaptureTarget: Wallpaper? {
+        let active = wallpapers.first { $0.id == activeWallpaperID }
+        if let active, active.kind.isSpine, spinePreviewCache[active.id] != nil {
+            return active
+        }
+        return wallpapers.first { $0.kind.isSpine && spinePreviewCache[$0.id] != nil }
+    }
+
+    private func exportPreviewCapture(wallpaperID: UUID, to url: URL) async -> Bool {
+        guard let view = spinePreviewCache[wallpaperID] else {
+            errorMessage = "The Spine preview is not ready to capture."
+            return false
+        }
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        do {
+            try SpinePreviewCapture.export(view: view, to: url)
+            print("Debug preview exported: \(url.path)")
+        } catch {
+            errorMessage = error.localizedDescription
+            NSLog("Debug preview export failed: %@", String(reflecting: error))
+            return false
+        }
+        return true
+    }
+
+    private func writeCaptureStatus(_ status: String, to captureURL: URL) {
+        let statusURL = captureURL.appendingPathExtension("status")
+        try? Data(status.utf8).write(to: statusURL, options: .atomic)
+    }
+
+    private static func captureOutputURLFromArguments() -> URL? {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: "--export-debug-capture"),
+              arguments.indices.contains(index + 1) else { return nil }
+        return URL(fileURLWithPath: arguments[index + 1])
+    }
+
+    private static func batchCaptureDirectoryFromArguments() -> URL? {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: "--export-interaction-preview-batch"),
+              arguments.indices.contains(index + 1) else { return nil }
+        return URL(fileURLWithPath: arguments[index + 1], isDirectory: true)
+    }
+
+    private static func batchCaptureSampleDirectoriesFromArguments() -> [URL]? {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: "--export-interaction-preview-batch"),
+              arguments.indices.contains(index + 2) else { return nil }
+        return arguments.dropFirst(index + 2).map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
+    private static func sampleCaptureRequestFromArguments() -> (sampleDirectory: URL, outputURL: URL)? {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: "--export-interaction-sample"),
+              arguments.indices.contains(index + 2) else { return nil }
+        return (
+            URL(fileURLWithPath: arguments[index + 1], isDirectory: true),
+            URL(fileURLWithPath: arguments[index + 2])
+        )
+    }
+
+    func importWallpaper() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK else { return }
+
+        for url in panel.urls {
+            do {
+                let wallpaper = try Wallpaper(url: url)
+                if !wallpapers.contains(where: {
+                    $0.title == wallpaper.title && $0.bookmark == wallpaper.bookmark
+                }) {
+                    wallpapers.insert(wallpaper, at: 0)
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+        save()
+    }
+
+    func importSpine() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "skel") ?? .data]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK else { return }
+
+        for skeletonURL in panel.urls {
+            let folder = skeletonURL.deletingLastPathComponent()
+            let expectedAtlas = skeletonURL.deletingPathExtension().appendingPathExtension("atlas")
+            let atlasURL: URL? = if FileManager.default.fileExists(atPath: expectedAtlas.path) {
+                expectedAtlas
+            } else {
+                try? FileManager.default.contentsOfDirectory(
+                    at: folder,
+                    includingPropertiesForKeys: nil
+                ).first { $0.pathExtension.lowercased() == "atlas" }
+            }
+            guard let atlasURL else {
+                errorMessage = "No .atlas file was found beside \(skeletonURL.lastPathComponent)."
+                continue
+            }
+            do {
+                let lobbyProfileURL = LobbyInteractionProfile.discover(for: skeletonURL)
+                try wallpapers.insert(
+                    Wallpaper(
+                        skeletonURL: skeletonURL,
+                        atlasURL: atlasURL,
+                        lobbyProfileURL: lobbyProfileURL
+                    ),
+                    at: 0
+                )
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+        save()
+    }
+
+    func apply(_ wallpaper: Wallpaper) {
+        var resolvedSpineURLs: (skeleton: URL, atlas: URL)?
+        do {
+            if wallpaper.kind.isSpine {
+                guard let atlasBookmark = wallpaper.atlasBookmark else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                let skeletonURL = try resolveBookmark(wallpaper.bookmark)
+                let atlasURL = try resolveBookmark(atlasBookmark)
+                resolvedSpineURLs = (skeletonURL, atlasURL)
+                let lobbyProfile = wallpaper.kind == .interactionSpine
+                    ? try loadLobbyInteractionProfile(bookmark: wallpaper.lobbyProfileBookmark)
+                    : nil
+                try SpineFileDiagnostics.validateVersion(at: skeletonURL)
+                desktopManager.showSpine(
+                    skeletonURL: skeletonURL,
+                    atlasURL: atlasURL,
+                    animation: wallpaper.spineAnimation,
+                    placement: SpinePlacement(
+                        scale: wallpaper.spinePlacement(for: wallpaper.selectedSpineAnimation).scale,
+                        offsetX: wallpaper.spinePlacement(for: wallpaper.selectedSpineAnimation).offsetX,
+                        offsetY: wallpaper.spinePlacement(for: wallpaper.selectedSpineAnimation).offsetY
+                    ),
+                    lobbyProfile: lobbyProfile
+                )
+            } else {
+                let url = try resolveBookmark(wallpaper.bookmark)
+                desktopManager.showVideo(
+                    at: url,
+                    audioEnabled: wallpaper.audioEnabled,
+                    subtitlesEnabled: wallpaper.subtitlesEnabled
+                )
+            }
+            activeWallpaperID = wallpaper.id
+        } catch {
+            if let resolvedSpineURLs {
+                let diagnostic = SpineFileDiagnostics.logLoadFailure(
+                    error,
+                    skeletonURL: resolvedSpineURLs.skeleton,
+                    atlasURL: resolvedSpineURLs.atlas
+                )
+                if let mismatch = error as? SpineVersionMismatch {
+                    errorMessage = mismatch.userFacingMessage
+                } else {
+                    errorMessage = diagnostic.userFacingMessage
+                }
+            } else {
+                errorMessage = "Could not access \(wallpaper.title): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func updateSettings(for wallpaper: Wallpaper, audioEnabled: Bool? = nil, subtitlesEnabled: Bool? = nil) {
+        guard let index = wallpapers.firstIndex(where: { $0.id == wallpaper.id }) else { return }
+        if let audioEnabled {
+            wallpapers[index].audioEnabled = audioEnabled
+        }
+        if let subtitlesEnabled {
+            wallpapers[index].subtitlesEnabled = subtitlesEnabled
+        }
+        save()
+        if activeWallpaperID == wallpaper.id {
+            apply(wallpapers[index])
+        }
+    }
+
+    func updateSpinePlacement(
+        for wallpaper: Wallpaper,
+        animation: String,
+        scale: Double? = nil,
+        offsetX: Double? = nil,
+        offsetY: Double? = nil
+    ) {
+        guard let index = wallpapers.firstIndex(where: { $0.id == wallpaper.id }) else { return }
+        if let scale { wallpapers[index].spineScale = scale }
+        if let offsetX { wallpapers[index].spineOffsetX = offsetX }
+        if let offsetY { wallpapers[index].spineOffsetY = offsetY }
+        var placement = wallpapers[index].spinePlacement(for: animation)
+        if let scale { placement.scale = scale }
+        if let offsetX { placement.offsetX = offsetX }
+        if let offsetY { placement.offsetY = offsetY }
+        wallpapers[index].spinePlacementsByAnimation[animation] = placement
+        save()
+        if activeWallpaperID == wallpaper.id {
+            desktopManager.updateSpinePlacement(
+                SpinePlacement(
+                    scale: placement.scale,
+                    offsetX: placement.offsetX,
+                    offsetY: placement.offsetY
+                )
+            )
+        }
+    }
+
+    func updateSpineAnimation(for wallpaper: Wallpaper, animation: String) {
+        guard let index = wallpapers.firstIndex(where: { $0.id == wallpaper.id }) else { return }
+        wallpapers[index].spineAnimation = animation
+        save()
+        spinePreviewCache.removeValue(forKey: wallpaper.id)
+        if activeWallpaperID == wallpaper.id { apply(wallpapers[index]) }
+    }
+
+    func setSpineInteractionEnabled(_ enabled: Bool) {
+        guard spineInteractionEnabled != enabled else { return }
+        spineInteractionEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "Stillwater.spineInteractionEnabled")
+        desktopManager.setSpineInteractionEnabled(enabled)
+    }
+
+    func setSpineDebugMode(_ enabled: Bool) {
+        guard spineDebugMode != enabled else { return }
+        spineDebugMode = enabled
+        UserDefaults.standard.set(enabled, forKey: "Stillwater.spineDebugMode")
+        desktopManager.setSpineDebugMode(enabled)
+        spinePreviewCache.removeAll()
+    }
+
+    func interactionProfileDetails(for wallpaper: Wallpaper) -> (details: InteractionProfileDetails?, error: String?) {
+        guard wallpaper.kind == .interactionSpine else { return (nil, nil) }
+        do {
+            let skeletonURL = try resolveBookmark(wallpaper.bookmark)
+            let hasSkeletonAccess = skeletonURL.startAccessingSecurityScopedResource()
+            defer {
+                if hasSkeletonAccess { skeletonURL.stopAccessingSecurityScopedResource() }
+            }
+            let profileURL: URL
+            let bookmarkedProfileURL = wallpaper.lobbyProfileBookmark
+                .flatMap { try? resolveBookmark($0) }
+                .flatMap { LobbyInteractionProfile.hasDragRig(at: $0) ? $0 : nil }
+            if let bookmarkedProfileURL {
+                profileURL = bookmarkedProfileURL
+            } else if let discovered = LobbyInteractionProfile.discover(for: skeletonURL) {
+                profileURL = discovered
+            } else {
+                return (nil, String(localized: "No interaction profile was found nearby."))
+            }
+            let hasAccess = profileURL.startAccessingSecurityScopedResource()
+            defer {
+                if hasAccess { profileURL.stopAccessingSecurityScopedResource() }
+            }
+            let profile = try LobbyInteractionProfile.load(from: profileURL)
+            let files = try FileManager.default.contentsOfDirectory(atPath: profileURL.path)
+                .sorted()
+            return (profile.details(directoryName: profileURL.lastPathComponent, fileNames: files), nil)
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+
+    // swiftlint:disable:next function_body_length
+    func spinePreviewView(for wallpaper: Wallpaper, forceDebug: Bool = false) async -> NSView? {
+        if let cached = spinePreviewCache[wallpaper.id] { return cached }
+        guard wallpaper.kind.isSpine,
+              let atlasBookmark = wallpaper.atlasBookmark,
+              let skeletonURL = try? resolveBookmark(wallpaper.bookmark),
+              let atlasURL = try? resolveBookmark(atlasBookmark) else { return nil }
+        let skeletonAccess = skeletonURL.startAccessingSecurityScopedResource()
+        let atlasAccess = atlasURL.startAccessingSecurityScopedResource()
+        defer {
+            if skeletonAccess { skeletonURL.stopAccessingSecurityScopedResource() }
+            if atlasAccess { atlasURL.stopAccessingSecurityScopedResource() }
+        }
+        do {
+            let adapter = try SpineRuntimeRegistry.adapter(for: skeletonURL)
+            let selectedAnimation = wallpaper.spineAnimation
+            var matchesSelectedAnimation = true
+            let lobbyProfile = wallpaper.kind == .interactionSpine
+                ? try loadLobbyInteractionProfile(bookmark: wallpaper.lobbyProfileBookmark)
+                : nil
+            let runtimeView = try await adapter.makeView(
+                atlasURL: atlasURL,
+                skeletonURL: skeletonURL,
+                placement: SpinePlacement(),
+                viewportSize: NSScreen.main?.frame.size ?? CGSize(width: 1280, height: 720),
+                animation: selectedAnimation,
+                showsPointerMarker: spineDebugMode || forceDebug || forcedDebugPreviewIDs.contains(wallpaper.id),
+                debugOverlayEnabled: spineDebugMode || forceDebug || forcedDebugPreviewIDs.contains(wallpaper.id),
+                lobbyProfile: lobbyProfile
+            )
+            if let index = wallpapers.firstIndex(where: { $0.id == wallpaper.id }) {
+                wallpapers[index].spineAnimations = runtimeView.metadata.animations
+                wallpapers[index].spineInteractionTargetBone = runtimeView.metadata.interactionTargetBone
+                wallpapers[index].spineSupportsPointerInteraction = runtimeView.metadata.interactionTargetBone != nil
+                let defaultAnimation = runtimeView.metadata.defaultAnimation
+                    ?? runtimeView.metadata.animations.first?.name
+                if wallpapers[index].spineAnimation.isEmpty, let defaultAnimation {
+                    wallpapers[index].spineAnimation = defaultAnimation
+                    matchesSelectedAnimation = selectedAnimation.isEmpty || selectedAnimation == defaultAnimation
+                    if wallpapers[index].spinePlacementsByAnimation.isEmpty {
+                        wallpapers[index].spinePlacementsByAnimation[defaultAnimation] = SpineAnimationPlacement(
+                            scale: wallpapers[index].spineScale,
+                            offsetX: wallpapers[index].spineOffsetX,
+                            offsetY: wallpapers[index].spineOffsetY
+                        )
+                    }
+                }
+                if !temporaryCaptureWallpaperIDs.contains(wallpaper.id) { save() }
+            }
+            if matchesSelectedAnimation { spinePreviewCache[wallpaper.id] = runtimeView.view }
+            (runtimeView.view as? SpineDesktopPointerMarkerUpdating)?
+                .updateDesktopPointerMarker(at: desktopManager.normalizedDesktopPointer)
+            return runtimeView.view
+        } catch {
+            NSLog("Spine preview failed: %@", String(reflecting: error))
+            return nil
+        }
+    }
+
+    func remove(_ wallpaper: Wallpaper) {
+        wallpapers.removeAll { $0.id == wallpaper.id }
+        spinePreviewCache.removeValue(forKey: wallpaper.id)
+        if activeWallpaperID == wallpaper.id {
+            activeWallpaperID = nil
+            desktopManager.closeAll()
+            if let first = wallpapers.first { apply(first) }
+        }
+        save()
+    }
+
+    func resolvedURL(for wallpaper: Wallpaper) -> URL? {
+        try? resolveBookmark(wallpaper.bookmark)
+    }
+
+    private func resolveBookmark(_ bookmark: Data) throws -> URL {
+        var stale = false
+        let url: URL
+        do {
+            url = try URL(
+                resolvingBookmarkData: bookmark,
+                options: .withSecurityScope,
+                relativeTo: nil,
+                bookmarkDataIsStale: &stale
+            )
+        } catch {
+            // Support entries created by early builds that stored a path bookmark.
+            url = try URL(
+                resolvingBookmarkData: bookmark,
+                options: [],
+                relativeTo: nil,
+                bookmarkDataIsStale: &stale
+            )
+        }
+        return url
+    }
+
+    private func loadLobbyInteractionProfile(bookmark: Data?) throws -> LobbyInteractionProfile? {
+        guard let bookmark else { throw CocoaError(.fileReadCorruptFile) }
+        let url = try resolveBookmark(bookmark)
+        let hasAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if hasAccess { url.stopAccessingSecurityScopedResource() }
+        }
+        return try LobbyInteractionProfile.load(from: url)
+    }
+
+    private func load() {
+        guard FileManager.default.fileExists(atPath: storageURL.path) else { return }
+        do {
+            let data = try Data(contentsOf: storageURL)
+            let saved = try JSONDecoder().decode([Wallpaper].self, from: data)
+            wallpapers = saved
+            var didMigrate = false
+            for index in wallpapers.indices {
+                let needsProfileLookup = wallpapers[index].kind == .spine
+                    || (wallpapers[index].kind == .interactionSpine
+                        && wallpapers[index].lobbyProfileBookmark == nil)
+                guard needsProfileLookup,
+                      let skeletonURL = try? resolveBookmark(wallpapers[index].bookmark)
+                else { continue }
+                if let bookmark = discoveredProfileBookmark(for: skeletonURL) {
+                    wallpapers[index].kind = .interactionSpine
+                    wallpapers[index].lobbyProfileBookmark = bookmark
+                    didMigrate = true
+                } else if wallpapers[index].kind == .interactionSpine {
+                    wallpapers[index].kind = .spine
+                    didMigrate = true
+                }
+            }
+            if didMigrate { save() }
+        } catch {
+            errorMessage = "Could not load the wallpaper library: \(error.localizedDescription)"
+        }
+    }
+
+    private func discoveredProfileBookmark(for skeletonURL: URL) -> Data? {
+        guard let profileURL = LobbyInteractionProfile.discover(for: skeletonURL) else { return nil }
+        return try? Wallpaper.makeProfileBookmark(for: profileURL)
+    }
+
+    private func save() {
+        do {
+            let data = try JSONEncoder().encode(wallpapers)
+            try data.write(to: storageURL, options: .atomic)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}

@@ -1,0 +1,302 @@
+import AppKit
+import Foundation
+
+@MainActor
+final class DesktopWallpaperManager {
+    private var windows: [NSScreen: NSWindow] = [:]
+    private var activeURLs: [(url: URL, scoped: Bool)] = []
+    private var pendingSpineLoadID: UUID?
+    var onPlaybackError: ((Error) -> Void)?
+    private var spineInteractionEnabled = false
+    private var globalInteractionMonitor: Any?
+    private var activeSpinePlacement = SpinePlacement()
+    private var spineDebugMode = false
+    private var isPointerPressed = false
+    private var activeDragScreen: NSScreen?
+    private var hoveredSpineScreen: NSScreen?
+    private(set) var normalizedDesktopPointer: CGPoint?
+    var onInteractionStateChange: ((Bool) -> Void)?
+    var onDesktopPointerChange: ((CGPoint?) -> Void)?
+
+    func setSpineInteractionEnabled(_ enabled: Bool) {
+        guard spineInteractionEnabled != enabled else { return }
+        spineInteractionEnabled = enabled
+        if enabled {
+            globalInteractionMonitor = NSEvent.addGlobalMonitorForEvents(
+                matching: [.mouseMoved, .leftMouseDragged, .leftMouseDown, .leftMouseUp]
+            ) { [weak self] event in
+                let eventType = event.type
+                let screenPoint = NSEvent.mouseLocation
+                let frontmostBundleIdentifier = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+                Task { @MainActor in
+                    self?.handleGlobalDesktopPointer(
+                        eventType: eventType,
+                        screenPoint: screenPoint,
+                        frontmostBundleIdentifier: frontmostBundleIdentifier
+                    )
+                }
+            }
+        } else if let globalInteractionMonitor {
+            NSEvent.removeMonitor(globalInteractionMonitor)
+            self.globalInteractionMonitor = nil
+            endSpineDrag()
+        }
+    }
+
+    private func handleGlobalDesktopPointer(
+        eventType: NSEvent.EventType,
+        screenPoint: CGPoint,
+        frontmostBundleIdentifier: String?
+    ) {
+        if eventType == .leftMouseUp {
+            finishPetting(at: screenPoint)
+            return
+        }
+        guard spineInteractionEnabled, frontmostBundleIdentifier == "com.apple.finder" else { return }
+        if eventType == .leftMouseDown {
+            beginPetting(at: screenPoint)
+            return
+        }
+        if !isPointerPressed, eventType == .mouseMoved {
+            trackHover(at: screenPoint)
+            return
+        }
+        guard isPointerPressed else { return }
+        guard let screen = screen(at: screenPoint) else {
+            updateNormalizedPointer(screenPoint, relativeTo: activeDragScreen)
+            sendPointer(nil, on: activeDragScreen)
+            return
+        }
+        guard windows[screen] is DesktopSpineWindow else { return }
+        if activeDragScreen != screen {
+            sendPointer(nil, on: activeDragScreen)
+            activeDragScreen = screen
+        }
+        updateNormalizedPointer(screenPoint, relativeTo: screen)
+        sendPointer(screenPoint, on: screen, isPressed: true)
+    }
+
+    private func beginPetting(at point: CGPoint) {
+        guard let screen = screen(at: point),
+              windows[screen] is DesktopSpineWindow else { return }
+        isPointerPressed = true
+        activeDragScreen = screen
+        onInteractionStateChange?(true)
+        updateNormalizedPointer(point, relativeTo: screen)
+        sendPointer(point, on: screen, isPressed: true)
+    }
+
+    private func trackHover(at point: CGPoint) {
+        guard let screen = screen(at: point),
+              windows[screen] is DesktopSpineWindow else { return }
+        if hoveredSpineScreen != screen {
+            sendPointer(nil, on: hoveredSpineScreen)
+            hoveredSpineScreen = screen
+        }
+        updateNormalizedPointer(point, relativeTo: screen)
+        sendPointer(point, on: screen, isPressed: false)
+    }
+
+    private func finishPetting(at point: CGPoint) {
+        let screen = screen(at: point).flatMap { windows[$0] is DesktopSpineWindow ? $0 : nil }
+            ?? activeDragScreen
+            ?? hoveredSpineScreen
+        if let screen {
+            updateNormalizedPointer(point, relativeTo: screen)
+            sendPointer(point, on: screen, isPressed: false)
+            hoveredSpineScreen = screen
+        }
+        isPointerPressed = false
+        activeDragScreen = nil
+        onInteractionStateChange?(false)
+    }
+
+    private func screen(at point: CGPoint) -> NSScreen? {
+        NSScreen.screens.first { $0.frame.contains(point) }
+    }
+
+    private func endSpineDrag() {
+        guard isPointerPressed || activeDragScreen != nil || hoveredSpineScreen != nil else { return }
+        sendPointer(nil, on: activeDragScreen)
+        sendPointer(nil, on: hoveredSpineScreen)
+        isPointerPressed = false
+        activeDragScreen = nil
+        hoveredSpineScreen = nil
+        normalizedDesktopPointer = nil
+        onDesktopPointerChange?(nil)
+        onInteractionStateChange?(false)
+    }
+
+    private func updateNormalizedPointer(_ point: CGPoint, relativeTo screen: NSScreen?) {
+        guard let screen else { return }
+        let frame = screen.frame
+        normalizedDesktopPointer = CGPoint(
+            x: (point.x - frame.minX) / frame.width,
+            y: (point.y - frame.minY) / frame.height
+        )
+        onDesktopPointerChange?(normalizedDesktopPointer)
+    }
+
+    private func sendPointer(_ point: CGPoint?, on screen: NSScreen?, isPressed: Bool = false) {
+        guard let screen, let window = windows[screen] as? DesktopSpineWindow else { return }
+        window.handleDesktopPointer(screenPoint: point, isPressed: isPressed)
+    }
+
+    func showVideo(at url: URL, audioEnabled: Bool, subtitlesEnabled: Bool) {
+        pendingSpineLoadID = nil
+        guard FileManager.default.isReadableFile(atPath: url.path) else {
+            onPlaybackError?(CocoaError(.fileReadNoPermission))
+            return
+        }
+        let hasScopedAccess = url.startAccessingSecurityScopedResource()
+        if !hasScopedAccess, !FileManager.default.isReadableFile(atPath: url.path) {
+            onPlaybackError?(CocoaError(.fileReadNoPermission))
+            return
+        }
+        stopActiveAccess()
+        activeURLs = [(url, hasScopedAccess)]
+        for screen in NSScreen.screens {
+            let window = replaceWindow(for: screen, with: DesktopWallpaperWindow.self) {
+                DesktopWallpaperWindow(screen: screen)
+            }
+            window.onPlaybackError = { [weak self] error in
+                self?.onPlaybackError?(error)
+            }
+            window.play(url: url, audioEnabled: audioEnabled, subtitlesEnabled: subtitlesEnabled)
+            windows[screen] = window
+            window.orderFrontRegardless()
+        }
+    }
+
+    func showSpine(
+        skeletonURL: URL,
+        atlasURL: URL,
+        animation: String = "",
+        placement: SpinePlacement,
+        lobbyProfile: LobbyInteractionProfile? = nil
+    ) {
+        activeSpinePlacement = placement
+        let skeletonScoped = skeletonURL.startAccessingSecurityScopedResource()
+        let atlasScoped = atlasURL.startAccessingSecurityScopedResource()
+        guard FileManager.default.isReadableFile(atPath: skeletonURL.path),
+              FileManager.default.isReadableFile(atPath: atlasURL.path)
+        else {
+            if skeletonScoped { skeletonURL.stopAccessingSecurityScopedResource() }
+            if atlasScoped { atlasURL.stopAccessingSecurityScopedResource() }
+            onPlaybackError?(CocoaError(.fileReadNoPermission))
+            return
+        }
+        stopActiveAccess()
+        activeURLs = [(skeletonURL, skeletonScoped), (atlasURL, atlasScoped)]
+        let requestID = UUID()
+        pendingSpineLoadID = requestID
+        Task { [weak self] in
+            await self?.loadSpineWindows(
+                skeletonURL: skeletonURL,
+                atlasURL: atlasURL,
+                placement: placement,
+                animation: animation,
+                lobbyProfile: lobbyProfile,
+                requestID: requestID
+            )
+        }
+    }
+
+    func updateSpinePlacement(_ placement: SpinePlacement) {
+        activeSpinePlacement = placement
+        for window in windows.values {
+            (window.contentView as? SpinePlacementUpdating)?.updatePlacement(placement)
+        }
+    }
+
+    func setSpineDebugMode(_ enabled: Bool) {
+        spineDebugMode = enabled
+        for window in windows.values {
+            (window.contentView as? SpineDebugOverlayUpdating)?.setDebugOverlayEnabled(enabled)
+        }
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    private func loadSpineWindows(
+        skeletonURL: URL,
+        atlasURL: URL,
+        placement: SpinePlacement,
+        animation: String,
+        lobbyProfile: LobbyInteractionProfile?,
+        requestID: UUID
+    ) async {
+        var createdWindows: [NSScreen: DesktopSpineWindow] = [:]
+        var runtimeVersion: String?
+        do {
+            let adapter = try SpineRuntimeRegistry.adapter(for: skeletonURL)
+            runtimeVersion = adapter.runtimeVersion
+            for screen in NSScreen.screens {
+                let runtimeView = try await adapter.makeView(
+                    atlasURL: atlasURL,
+                    skeletonURL: skeletonURL,
+                    placement: placement,
+                    viewportSize: screen.frame.size,
+                    animation: animation,
+                    showsPointerMarker: spineDebugMode,
+                    debugOverlayEnabled: spineDebugMode,
+                    lobbyProfile: lobbyProfile
+                )
+                guard pendingSpineLoadID == requestID else {
+                    createdWindows.values.forEach { $0.close() }
+                    return
+                }
+                let window = DesktopSpineWindow(screen: screen, content: runtimeView.view)
+                window.ignoresMouseEvents = true
+                createdWindows[screen] = window
+            }
+            guard pendingSpineLoadID == requestID else {
+                createdWindows.values.forEach { $0.close() }
+                return
+            }
+            windows.values.forEach { $0.close() }
+            windows = createdWindows
+            pendingSpineLoadID = nil
+            createdWindows.values.forEach { $0.orderFrontRegardless() }
+        } catch {
+            guard pendingSpineLoadID == requestID else { return }
+            createdWindows.values.forEach { $0.close() }
+            pendingSpineLoadID = nil
+            onPlaybackError?(
+                SpineFileDiagnostics.logLoadFailure(
+                    error,
+                    skeletonURL: skeletonURL,
+                    atlasURL: atlasURL,
+                    runtimeVersion: runtimeVersion
+                )
+            )
+        }
+    }
+
+    func closeAll() {
+        pendingSpineLoadID = nil
+        windows.values.forEach { $0.close() }
+        windows.removeAll()
+        stopActiveAccess()
+    }
+
+    private func stopActiveAccess() {
+        for access in activeURLs where access.scoped {
+            access.url.stopAccessingSecurityScopedResource()
+        }
+        activeURLs.removeAll()
+    }
+
+    private func replaceWindow<Window: NSWindow>(
+        for screen: NSScreen,
+        with _: Window.Type,
+        create: () -> Window
+    ) -> Window {
+        if let current = windows[screen] as? Window {
+            return current
+        }
+        windows[screen]?.close()
+        let window = create()
+        windows[screen] = window
+        return window
+    }
+}
