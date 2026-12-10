@@ -172,7 +172,13 @@ struct Wallpaper: Identifiable, Codable, Equatable {
 // swiftlint:disable:next type_body_length
 final class WallpaperLibrary: ObservableObject {
     @Published private(set) var wallpapers: [Wallpaper] = []
-    @Published private(set) var activeWallpaperID: UUID?
+    @Published private(set) var activeWallpaperID: UUID? {
+        didSet {
+            // Remember the last applied wallpaper so the next launch restores it.
+            if let id = activeWallpaperID { UserDefaults.standard.set(id.uuidString, forKey: Self.lastAppliedKey) }
+        }
+    }
+
     @Published private(set) var isSpineDragging = false
     @Published private(set) var spineInteractionEnabled =
         UserDefaults.standard.object(forKey: "Stillwater.spineInteractionEnabled") as? Bool ?? false
@@ -260,6 +266,14 @@ final class WallpaperLibrary: ObservableObject {
         return profile.idleAnimationName
     }
 
+    private static let lastAppliedKey = "Stillwater.lastAppliedWallpaperID"
+
+    /// The wallpaper applied last time, or the newest one when nothing was remembered.
+    private var startupWallpaper: Wallpaper? {
+        let remembered = UserDefaults.standard.string(forKey: Self.lastAppliedKey).flatMap(UUID.init(uuidString:))
+        return wallpapers.first { $0.id == remembered } ?? wallpapers.first
+    }
+
     func startIfNeeded() {
         guard !didStart else { return }
         didStart = true
@@ -292,16 +306,16 @@ final class WallpaperLibrary: ObservableObject {
                     NSApplication.shared.terminate(nil)
                     return
                 }
-            } else if let first = wallpapers.first {
-                apply(first)
+            } else if let startup = startupWallpaper {
+                apply(startup)
             }
             Task { @MainActor [weak self] in
                 await self?.exportDesktopCaptureWhenReady(to: captureDirectory)
             }
             return
         }
-        if let first = wallpapers.first {
-            apply(first)
+        if let startup = startupWallpaper {
+            apply(startup)
         }
         if let captureURL = Self.captureOutputURLFromArguments() {
             Task { @MainActor [weak self] in
@@ -1004,6 +1018,7 @@ final class WallpaperLibrary: ObservableObject {
         if activeWallpaperID == wallpaper.id {
             activeWallpaperID = nil
             desktopManager.closeAll()
+            UserDefaults.standard.removeObject(forKey: Self.lastAppliedKey)
             if let first = wallpapers.first { apply(first) }
         }
         save()
