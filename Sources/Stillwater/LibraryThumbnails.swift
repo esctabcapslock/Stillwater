@@ -5,19 +5,23 @@ struct VideoThumbnail: View {
     let url: URL?
     let kind: WallpaperKind
     let spinePreview: () async -> NSView?
+    let spineThumbnail: () async -> NSImage?
+    let thumbnailGeneration: Int
     let releaseSpinePreview: () -> Void
     let spinePlacement: SpinePlacement
     let spineAnimation: String
     @State private var spineView: NSView?
+    @State private var thumbnailView: NSView?
     @State private var image: NSImage?
     @State private var isOnScreen = false
+    @State private var hoverTask: Task<Void, Never>?
 
     var body: some View {
         GeometryReader { _ in
             Group {
-                if kind.isSpine, let spineView {
+                if kind.isSpine, let displayedView = spineView ?? thumbnailView {
                     SpinePreviewHost(
-                        view: spineView,
+                        view: displayedView,
                         placement: spinePlacement,
                         referenceSize: NSScreen.main?.frame.size ?? CGSize(width: 1280, height: 720)
                     )
@@ -42,20 +46,20 @@ struct VideoThumbnail: View {
             .onAppear { isOnScreen = true }
             .onDisappear {
                 isOnScreen = false
+                hoverTask?.cancel()
                 guard kind.isSpine else { return }
                 spineView = nil
                 releaseSpinePreview()
             }
-            .task(id: "\(url?.absoluteString ?? (kind.isSpine ? "spine" : "none")):\(spineAnimation)") {
-                spineView = nil
+            .onHover { hovering in
+                guard kind.isSpine else { return }
+                setHovering(hovering)
+            }
+            .task(id: taskID) {
                 if kind.isSpine {
-                    let preview = await spinePreview()
-                    // The tile may have scrolled away while the view was loading; do not keep it alive.
-                    guard isOnScreen else {
-                        releaseSpinePreview()
-                        return
+                    if let stored = await spineThumbnail() {
+                        thumbnailView = StaticSpineImageView(image: stored)
                     }
-                    spineView = preview
                 } else if let url {
                     let asset = AVURLAsset(url: url)
                     let generator = AVAssetImageGenerator(asset: asset)
@@ -65,6 +69,30 @@ struct VideoThumbnail: View {
                     }
                 }
             }
+        }
+    }
+
+    private var taskID: String {
+        "\(url?.absoluteString ?? (kind.isSpine ? "spine" : "none")):\(spineAnimation):\(thumbnailGeneration)"
+    }
+
+    /// Starts the live Spine view shortly after the pointer enters the tile and releases it on exit.
+    private func setHovering(_ hovering: Bool) {
+        hoverTask?.cancel()
+        guard hovering else {
+            spineView = nil
+            releaseSpinePreview()
+            return
+        }
+        hoverTask = Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, isOnScreen else { return }
+            let preview = await spinePreview()
+            guard !Task.isCancelled, isOnScreen else {
+                releaseSpinePreview()
+                return
+            }
+            spineView = preview
         }
     }
 }

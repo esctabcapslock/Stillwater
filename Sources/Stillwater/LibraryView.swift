@@ -120,6 +120,7 @@ struct LibraryView: View {
 
     private func tile(for wallpaper: Wallpaper) -> WallpaperTile {
         let preview: () async -> NSView? = { await library.spinePreviewView(for: wallpaper) }
+        let thumbnail: () async -> NSImage? = { await library.spineThumbnail(for: wallpaper) }
         let releasePreview: () -> Void = { library.releaseSpinePreview(for: wallpaper) }
         let updateAnimation: (String) -> Void = { animation in
             library.updateSpineAnimation(for: wallpaper, animation: animation)
@@ -143,6 +144,8 @@ struct LibraryView: View {
             kind: wallpaper.kind,
             interactionProfileDetails: { library.interactionProfileDetails(for: wallpaper) },
             spinePreview: preview,
+            spineThumbnail: thumbnail,
+            thumbnailGeneration: library.thumbnailGeneration,
             releaseSpinePreview: releasePreview,
             spineAnimations: wallpaper.spineAnimations,
             interactionTargetBone: wallpaper.spineInteractionTargetBone,
@@ -181,6 +184,8 @@ private struct WallpaperTile: View {
     let kind: WallpaperKind
     let interactionProfileDetails: () -> (details: InteractionProfileDetails?, error: String?)
     let spinePreview: () async -> NSView?
+    let spineThumbnail: () async -> NSImage?
+    let thumbnailGeneration: Int
     let releaseSpinePreview: () -> Void
     let spineAnimations: [SpineAnimationInfo]
     let interactionTargetBone: String?
@@ -205,6 +210,8 @@ private struct WallpaperTile: View {
                     url: url,
                     kind: kind,
                     spinePreview: spinePreview,
+                    spineThumbnail: spineThumbnail,
+                    thumbnailGeneration: thumbnailGeneration,
                     releaseSpinePreview: releaseSpinePreview,
                     spinePlacement: {
                         let placement = placementsByAnimation[selectedAnimation] ?? SpineAnimationPlacement()

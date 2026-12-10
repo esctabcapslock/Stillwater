@@ -22,19 +22,38 @@ enum SpinePreviewCapture {
         }
     }
 
-    static func export(view: NSView, to url: URL) throws {
+    /// The most recently rendered Metal frame without overlays, or nil when none is available yet.
+    static func frameImage(from view: NSView) -> CGImage? {
         view.layoutSubtreeIfNeeded()
-        guard let metalView = findMetalView(in: view) else {
+        guard let metalView = findMetalView(in: view) else { return nil }
+        if let spineView = metalView as? Spine.SpineUIView {
+            return spineView.captureCurrentFrameImage()
+        } else if let spineView = metalView as? SpineiOS.SpineUIView {
+            return spineView.captureCurrentFrameImage()
+        }
+        return nil
+    }
+
+    /// Hosts a view in a borderless window far outside the visible screens so that Metal keeps rendering it.
+    static func hostOffscreen(_ view: NSView, size: CGSize) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        window.setFrameOrigin(CGPoint(x: -30000, y: 0))
+        window.orderFront(nil)
+        return window
+    }
+
+    static func export(view: NSView, to url: URL) throws {
+        guard findMetalView(in: view) != nil else {
             throw CaptureError.viewNotReady
         }
-        let image: CGImage? = if let spineView = metalView as? Spine.SpineUIView {
-            spineView.captureCurrentFrameImage()
-        } else if let spineView = metalView as? SpineiOS.SpineUIView {
-            spineView.captureCurrentFrameImage()
-        } else {
-            nil
-        }
-        guard let image else {
+        guard let image = frameImage(from: view) else {
             throw CaptureError.metalFrameUnavailable
         }
 

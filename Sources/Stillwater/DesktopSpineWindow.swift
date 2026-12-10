@@ -351,7 +351,9 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
         )
         view.framebufferOnly = false
         view.sampleCount = SpineRenderingSettings.sampleCount()
+        view.preferredFramesPerSecond = SpineRenderingSettings.frameRate
         view.sampleCount = SpineRenderingSettings.sampleCount()
+        view.preferredFramesPerSecond = SpineRenderingSettings.frameRate
         let host = SpineInteractionHostView(
             content: view,
             placement: placement,
@@ -1036,6 +1038,26 @@ final class DesktopSpineWindow: NSWindow {
         content.frame = NSRect(origin: .zero, size: screen.frame.size)
         content.autoresizingMask = [.width, .height]
         contentView = content
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: self, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateRenderingPause() }
+        }
+    }
+
+    /// Stops Metal rendering while the wallpaper is fully covered, for example by a full-screen app.
+    private func updateRenderingPause() {
+        NSLog("Desktop window occlusion visible=%d", occlusionState.contains(.visible) ? 1 : 0)
+        (Self.findMetalView(in: contentView) as MTKView?)?.isPaused = !occlusionState.contains(.visible)
+    }
+
+    private static func findMetalView(in view: NSView?) -> MTKView? {
+        guard let view else { return nil }
+        if let metalView = view as? MTKView { return metalView }
+        for child in view.subviews {
+            if let found = findMetalView(in: child) { return found }
+        }
+        return nil
     }
 
     override var canBecomeKey: Bool { false }

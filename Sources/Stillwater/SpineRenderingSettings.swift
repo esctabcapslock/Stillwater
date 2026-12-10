@@ -7,6 +7,8 @@ enum SpineRenderingSettings {
     static let antialiasingKey = "Stillwater.spineAntialiasing"
     static let upscaleModeKey = "Stillwater.spineUpscaleMode"
     static let computeUnitsKey = "Stillwater.spineUpscaleComputeUnits"
+    static let frameRateKey = "Stillwater.spineFrameRate"
+    static let frameRates = [15, 24, 30, 60]
 
     static var antialiasingEnabled: Bool {
         UserDefaults.standard.bool(forKey: antialiasingKey)
@@ -14,6 +16,12 @@ enum SpineRenderingSettings {
 
     static var upscaleMode: SpineUpscaleMode {
         SpineUpscaleMode(rawValue: UserDefaults.standard.string(forKey: upscaleModeKey) ?? "") ?? .off
+    }
+
+    /// Maximum frames per second for Spine rendering; lower values use less CPU and GPU.
+    static var frameRate: Int {
+        let value = UserDefaults.standard.integer(forKey: frameRateKey)
+        return frameRates.contains(value) ? value : 30
     }
 
     static var upscaleComputeUnits: SpineUpscaleComputeUnits {
@@ -157,6 +165,7 @@ struct SettingsView: View {
 private struct SpineSettingsView: View {
     @ObservedObject var library: WallpaperLibrary
     @ObservedObject private var modelStore = UpscaleModelStore.shared
+    @State private var thumbnailSize = SpineThumbnailStore.sizeDescription()
 
     var body: some View {
         Form {
@@ -196,6 +205,30 @@ private struct SpineSettingsView: View {
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            }
+            Section("Performance") {
+                Picker("Frame rate", selection: Binding(
+                    get: { library.spineFrameRate },
+                    set: { library.setSpineFrameRate($0) }
+                )) {
+                    ForEach(SpineRenderingSettings.frameRates, id: \.self) { Text("\($0) fps").tag($0) }
+                }
+                Text("Lower frame rates use less CPU and GPU. Rendering also pauses while the wallpaper is covered.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section("Thumbnails") {
+                HStack {
+                    Text("Stored thumbnails: \(thumbnailSize)")
+                    Spacer()
+                    Button("Reset Thumbnails") {
+                        library.resetSpineThumbnails()
+                        thumbnailSize = SpineThumbnailStore.sizeDescription()
+                    }
+                }
+                Text("Library tiles show a small saved image. Hover a tile to see the live animation.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("Upscaling models") {
                 ForEach(UpscaleModelCatalog.models) { model in

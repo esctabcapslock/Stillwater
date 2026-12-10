@@ -176,6 +176,8 @@ final class WallpaperLibrary: ObservableObject {
     @Published private(set) var spineAntialiasingEnabled = SpineRenderingSettings.antialiasingEnabled
     @Published private(set) var spineUpscaleMode = SpineRenderingSettings.upscaleMode
     @Published private(set) var spineUpscaleStatus = SpineUpscaleStatus.off
+    @Published private(set) var thumbnailGeneration = 0
+    @Published private(set) var spineFrameRate = SpineRenderingSettings.frameRate
     @Published private(set) var spineUpscaleComputeUnits = SpineRenderingSettings.upscaleComputeUnits
     @Published var errorMessage: String?
 
@@ -183,6 +185,7 @@ final class WallpaperLibrary: ObservableObject {
     private let desktopManager = DesktopWallpaperManager()
     private var didStart = false
     private var spinePreviewCache: [UUID: NSView] = [:]
+    private let thumbnailService = SpineThumbnailService()
     private var forcedDebugPreviewIDs = Set<UUID>()
     private var temporaryCaptureWallpaperIDs = Set<UUID>()
 
@@ -257,6 +260,7 @@ final class WallpaperLibrary: ObservableObject {
         guard !didStart else { return }
         didStart = true
         observeUpscaleModelRemoval()
+        SpineThumbnailStore.removeOrphans(keeping: Set(wallpapers.map(\.id)))
         SpineAtlasUpscaler.removeTemporaryFiles()
         if let captureDirectory = Self.batchCaptureDirectoryFromArguments() {
             let sampleDirectories = Self.batchCaptureSampleDirectoriesFromArguments()
@@ -418,14 +422,7 @@ final class WallpaperLibrary: ObservableObject {
             forcedDebugPreviewIDs.insert(wallpaper.id)
             wallpapers.insert(wallpaper, at: 0)
             activeWallpaperID = wallpaper.id
-            var captured = false
-            for _ in 0 ..< 120 {
-                if spinePreviewCache[wallpaper.id] != nil {
-                    captured = await exportPreviewCapture(wallpaperID: wallpaper.id, to: outputURL)
-                    break
-                }
-                try? await Task.sleep(nanoseconds: 250_000_000)
-            }
+            let captured = await exportPreviewCapture(wallpaperID: wallpaper.id, to: outputURL)
             spinePreviewCache.removeValue(forKey: wallpaper.id)
             forcedDebugPreviewIDs.remove(wallpaper.id)
             temporaryCaptureWallpaperIDs.remove(wallpaper.id)
@@ -503,18 +500,29 @@ final class WallpaperLibrary: ObservableObject {
 
     private var debugCaptureTarget: Wallpaper? {
         let active = wallpapers.first { $0.id == activeWallpaperID }
-        if let active, active.kind.isSpine, spinePreviewCache[active.id] != nil {
-            return active
-        }
-        return wallpapers.first { $0.kind.isSpine && spinePreviewCache[$0.id] != nil }
+        if let active, active.kind.isSpine { return active }
+        return wallpapers.first { $0.kind.isSpine }
     }
 
     private func exportPreviewCapture(wallpaperID: UUID, to url: URL) async -> Bool {
-        guard let view = spinePreviewCache[wallpaperID] else {
+        let hadLivePreview = spinePreviewCache[wallpaperID] != nil
+        guard let wallpaper = wallpapers.first(where: { $0.id == wallpaperID }),
+              let view = await spinePreviewView(for: wallpaper)
+        else {
             errorMessage = "The Spine preview is not ready to capture."
             return false
         }
-        try? await Task.sleep(nanoseconds: 350_000_000)
+        // Previews are no longer kept alive in the library, so render one offscreen at screen size.
+        let screenSize = NSScreen.main?.frame.size ?? CGSize(width: 1280, height: 720)
+        let window = view.window == nil ? SpinePreviewCapture.hostOffscreen(view, size: screenSize) : nil
+        defer {
+            if let window {
+                window.contentView = nil
+                window.close()
+                if !hadLivePreview { spinePreviewCache.removeValue(forKey: wallpaperID) }
+            }
+        }
+        try? await Task.sleep(nanoseconds: 900_000_000)
         do {
             try SpinePreviewCapture.export(view: view, to: url)
             print("Debug preview exported: \(url.path)")
@@ -760,6 +768,30 @@ final class WallpaperLibrary: ObservableObject {
         refreshSpineRendering()
     }
 
+    /// Returns the stored thumbnail for a Spine wallpaper, rendering one the first time.
+    func spineThumbnail(for wallpaper: Wallpaper) async -> NSImage? {
+        await thumbnailService.image(
+            for: wallpaper,
+            currentAnimation: { [weak self] in
+                self?.wallpapers.first { $0.id == wallpaper.id }?.spineAnimation ?? wallpaper.spineAnimation
+            },
+            makePreview: { [weak self] in await self?.spinePreviewView(for: wallpaper) },
+            discardPreview: { [weak self] in self?.spinePreviewCache.removeValue(forKey: wallpaper.id) }
+        )
+    }
+
+    func resetSpineThumbnails() {
+        SpineThumbnailStore.clear()
+        thumbnailGeneration += 1
+    }
+
+    func setSpineFrameRate(_ rate: Int) {
+        guard spineFrameRate != rate else { return }
+        spineFrameRate = rate
+        UserDefaults.standard.set(rate, forKey: SpineRenderingSettings.frameRateKey)
+        refreshSpineRendering()
+    }
+
     func setSpineUpscaleComputeUnits(_ units: SpineUpscaleComputeUnits) {
         guard spineUpscaleComputeUnits != units else { return }
         spineUpscaleComputeUnits = units
@@ -890,6 +922,7 @@ final class WallpaperLibrary: ObservableObject {
 
     func remove(_ wallpaper: Wallpaper) {
         wallpapers.removeAll { $0.id == wallpaper.id }
+        SpineThumbnailStore.remove(id: wallpaper.id)
         spinePreviewCache.removeValue(forKey: wallpaper.id)
         if activeWallpaperID == wallpaper.id {
             activeWallpaperID = nil
