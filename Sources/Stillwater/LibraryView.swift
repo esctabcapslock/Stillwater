@@ -5,6 +5,7 @@ struct LibraryView: View {
     @ObservedObject var library: WallpaperLibrary
     @State private var filter = LibraryFilter.all
     @State private var searchText = ""
+    @State private var inspectedID: UUID?
 
     private let columns = [GridItem(.adaptive(minimum: 240), spacing: 20)]
 
@@ -90,34 +91,48 @@ struct LibraryView: View {
         }
     }
 
+    private var inspectedWallpaper: Wallpaper? {
+        library.wallpapers.first { $0.id == inspectedID }
+    }
+
     private var detail: some View {
-        Group {
-            if library.wallpapers.isEmpty {
-                emptyState
-            } else if visibleWallpapers.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 34, weight: .light))
-                        .foregroundStyle(.tertiary)
-                    Text(searchText.isEmpty ? "Nothing Here Yet" : "No Results")
-                        .font(.title3.weight(.semibold))
-                    Text(searchText.isEmpty ? "Apply a wallpaper to see it here." : "Try a different search.")
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 20) {
-                        ForEach(visibleWallpapers) { wallpaper in
-                            tile(for: wallpaper)
-                        }
-                    }
-                    .padding(24)
-                }
+        HStack(spacing: 0) {
+            gallery
+            if let wallpaper = inspectedWallpaper {
+                Divider()
+                inspector(for: wallpaper)
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: inspectedID)
         .background(Color(nsColor: .windowBackgroundColor))
         .safeAreaInset(edge: .bottom, spacing: 0) { statusBar }
+    }
+
+    @ViewBuilder
+    private var gallery: some View {
+        if library.wallpapers.isEmpty {
+            emptyState
+        } else if visibleWallpapers.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 34, weight: .light))
+                    .foregroundStyle(.tertiary)
+                Text(searchText.isEmpty ? "Nothing Here Yet" : "No Results")
+                    .font(.title3.weight(.semibold))
+                Text(searchText.isEmpty ? "Apply a wallpaper to see it here." : "Try a different search.")
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 20) {
+                    ForEach(visibleWallpapers) { wallpaper in
+                        tile(for: wallpaper)
+                    }
+                }
+                .padding(24)
+            }
+        }
     }
 
     @ToolbarContentBuilder
@@ -162,39 +177,41 @@ struct LibraryView: View {
         let preview: () async -> NSView? = { await library.spinePreviewView(for: wallpaper) }
         let thumbnail: () async -> NSImage? = { await library.spineThumbnail(for: wallpaper) }
         let releasePreview: () -> Void = { library.releaseSpinePreview(for: wallpaper) }
-        let updateAnimation: (String) -> Void = { animation in
-            library.updateSpineAnimation(for: wallpaper, animation: animation)
-        }
-        let updatePlacement: (String, Double, Double, Double) -> Void = { animation, scale, offsetX, offsetY in
-            library.updateSpinePlacement(
-                for: wallpaper,
-                animation: animation,
-                scale: scale,
-                offsetX: offsetX,
-                offsetY: offsetY
-            )
-        }
-        let updateSettings: (Bool?, Bool?) -> Void = { audio, subtitles in
-            library.updateSettings(for: wallpaper, audioEnabled: audio, subtitlesEnabled: subtitles)
-        }
         return WallpaperTile(
             wallpaper: wallpaper,
             isActive: library.activeWallpaperID == wallpaper.id,
             url: wallpaper.kind == .video ? library.resolvedURL(for: wallpaper) : nil,
             kind: wallpaper.kind,
-            interactionProfileDetails: { library.interactionProfileDetails(for: wallpaper) },
             spinePreview: preview,
             spineThumbnail: thumbnail,
             thumbnailGeneration: library.thumbnailGeneration,
             releaseSpinePreview: releasePreview,
-            spineAnimations: wallpaper.spineAnimations,
-            interactionTargetBone: wallpaper.spineInteractionTargetBone,
-            updateAnimation: updateAnimation,
+            isInspected: inspectedID == wallpaper.id,
+            toggleInspector: { inspectedID = inspectedID == wallpaper.id ? nil : wallpaper.id },
             apply: { library.apply(wallpaper) },
-            updateSettings: updateSettings,
-            updatePlacement: updatePlacement,
-            remove: { library.remove(wallpaper) }
+            remove: {
+                if inspectedID == wallpaper.id { inspectedID = nil }
+                library.remove(wallpaper)
+            }
         )
+    }
+
+    private func inspector(for wallpaper: Wallpaper) -> some View {
+        WallpaperInspector(
+            wallpaper: wallpaper,
+            interactionProfileDetails: { library.interactionProfileDetails(for: wallpaper) },
+            updateAnimation: { library.updateSpineAnimation(for: wallpaper, animation: $0) },
+            updatePlacement: { animation, scale, offsetX, offsetY in
+                library.updateSpinePlacement(
+                    for: wallpaper, animation: animation, scale: scale, offsetX: offsetX, offsetY: offsetY
+                )
+            },
+            updateSettings: { library.updateSettings(for: wallpaper, audioEnabled: $0, subtitlesEnabled: $1) },
+            close: { inspectedID = nil }
+        )
+        .id(wallpaper.id)
+        .frame(width: 300)
+        .transition(.move(edge: .trailing).combined(with: .opacity))
     }
 
     private var emptyState: some View {
@@ -226,28 +243,14 @@ private struct WallpaperTile: View {
     let isActive: Bool
     let url: URL?
     let kind: WallpaperKind
-    let interactionProfileDetails: () -> (details: InteractionProfileDetails?, error: String?)
     let spinePreview: () async -> NSView?
     let spineThumbnail: () async -> NSImage?
     let thumbnailGeneration: Int
     let releaseSpinePreview: () -> Void
-    let spineAnimations: [SpineAnimationInfo]
-    let interactionTargetBone: String?
-    let updateAnimation: (String) -> Void
+    let isInspected: Bool
+    let toggleInspector: () -> Void
     let apply: () -> Void
-    let updateSettings: (Bool?, Bool?) -> Void
-    let updatePlacement: (String, Double, Double, Double) -> Void
     let remove: () -> Void
-    @State private var scale = 1.0
-    @State private var offsetX = 0.0
-    @State private var offsetY = 0.0
-    @State private var selectedAnimation = ""
-    @State private var placementsByAnimation: [String: SpineAnimationPlacement] = [:]
-    @State private var showInteractionDetails = false
-    @State private var currentInteractionDetails: InteractionProfileDetails?
-    @State private var interactionDetailsError: String?
-
-    @State private var showAdjustments = false
     @State private var isHovering = false
     @State private var confirmsRemoval = false
 
@@ -267,10 +270,10 @@ private struct WallpaperTile: View {
                 Spacer(minLength: 0)
                 if kind.isSpine || kind == .video {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) { showAdjustments.toggle() }
+                        toggleInspector()
                     } label: {
                         Image(systemName: "slider.horizontal.3")
-                            .foregroundStyle(showAdjustments ? Color.accentColor : Color.secondary)
+                            .foregroundStyle(isInspected ? Color.accentColor : Color.secondary)
                     }
                     .buttonStyle(.borderless)
                     .help(kind == .video ? "Sound and subtitles" : "Animation, scale, and position")
@@ -281,17 +284,11 @@ private struct WallpaperTile: View {
                     .disabled(isActive)
             }
             .padding(.horizontal, 2)
-            if showAdjustments {
-                adjustments
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
         }
         .contextMenu {
             Button("Apply", action: apply).disabled(isActive)
             if kind.isSpine || kind == .video {
-                Button(showAdjustments ? "Hide Adjustments" : "Adjust…") {
-                    withAnimation(.easeInOut(duration: 0.2)) { showAdjustments.toggle() }
-                }
+                Button(isInspected ? "Hide Adjustments" : "Adjust…", action: toggleInspector)
             }
             Divider()
             Button("Remove from Library", role: .destructive) { confirmsRemoval = true }
@@ -306,23 +303,11 @@ private struct WallpaperTile: View {
             Text("The original files are not deleted.")
         }
         .onHover { isHovering = $0 }
-        .onAppear {
-            placementsByAnimation = wallpaper.spinePlacementsByAnimation
-            selectedAnimation = wallpaper.selectedSpineAnimation.isEmpty
-                ? spineAnimations.first?.name ?? ""
-                : wallpaper.selectedSpineAnimation
-            loadPlacement(for: selectedAnimation)
-        }
-        .onChange(of: wallpaper.spineAnimation) { animation in
-            guard !animation.isEmpty, animation != selectedAnimation else { return }
-            placementsByAnimation = wallpaper.spinePlacementsByAnimation
-            selectedAnimation = animation
-            loadPlacement(for: animation)
-        }
-        .sheet(isPresented: $showInteractionDetails) {
-            InteractionProfileDetailsSheet(details: currentInteractionDetails, error: interactionDetailsError)
-                .frame(minWidth: 380, minHeight: 320)
-        }
+    }
+
+    private var borderColor: Color {
+        if isActive { return .accentColor }
+        return isInspected ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.1)
     }
 
     private var subtitle: String {
@@ -339,10 +324,10 @@ private struct WallpaperTile: View {
             thumbnailGeneration: thumbnailGeneration,
             releaseSpinePreview: releaseSpinePreview,
             spinePlacement: {
-                let placement = placementsByAnimation[selectedAnimation] ?? SpineAnimationPlacement()
+                let placement = wallpaper.spinePlacement(for: wallpaper.selectedSpineAnimation)
                 return SpinePlacement(scale: placement.scale, offsetX: placement.offsetX, offsetY: placement.offsetY)
             }(),
-            spineAnimation: selectedAnimation
+            spineAnimation: wallpaper.selectedSpineAnimation
         )
         .aspectRatio(16 / 10, contentMode: .fit)
         .frame(maxWidth: .infinity)
@@ -351,8 +336,8 @@ private struct WallpaperTile: View {
         .overlay {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(
-                    isActive ? Color.accentColor : Color.primary.opacity(0.1),
-                    lineWidth: isActive ? 2.5 : 1
+                    borderColor,
+                    lineWidth: isActive ? 2.5 : (isInspected ? 2 : 1)
                 )
         }
         .overlay(alignment: .topLeading) {
@@ -373,120 +358,5 @@ private struct WallpaperTile: View {
         }
         .shadow(color: .black.opacity(isHovering ? 0.22 : 0.1), radius: isHovering ? 10 : 4, y: 2)
         .animation(.easeOut(duration: 0.15), value: isHovering)
-    }
-
-    private var adjustments: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if kind == .video {
-                Toggle("Play sound", isOn: Binding(
-                    get: { wallpaper.audioEnabled },
-                    set: { updateSettings($0, nil) }
-                ))
-                Toggle("Show subtitles", isOn: Binding(
-                    get: { wallpaper.subtitlesEnabled },
-                    set: { updateSettings(nil, $0) }
-                ))
-            } else {
-                spineAdjustments
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        )
-    }
-
-    @ViewBuilder
-    private var spineAdjustments: some View {
-        if !spineAnimations.isEmpty {
-            Picker("Animation", selection: Binding(
-                get: { selectedAnimation },
-                set: { animation in
-                    selectedAnimation = animation
-                    loadPlacement(for: animation)
-                    updateAnimation(animation)
-                }
-            )) {
-                ForEach(spineAnimations) { animation in
-                    Text(String(format: "%@ · %.1f s", animation.name, animation.duration)).tag(animation.name)
-                }
-            }
-        }
-        slider("Scale", value: $scale, range: 0.25 ... 2.5, format: "%.2f×")
-        slider("Horizontal", value: $offsetX, range: -1000 ... 1000, format: "%.0f pt")
-        slider("Vertical", value: $offsetY, range: -1000 ... 1000, format: "%.0f pt")
-        HStack {
-            Button("Reset Position") {
-                offsetX = 0
-                offsetY = 0
-                persistPlacement()
-            }
-            Button("Reset All") {
-                scale = 1
-                offsetX = 0
-                offsetY = 0
-                persistPlacement()
-            }
-            Spacer()
-        }
-        .controlSize(.small)
-        Divider()
-        Label(
-            interactionTargetBone.map { "Mouse drag moves \($0)" } ?? "No drag target in this skeleton",
-            systemImage: interactionTargetBone == nil ? "cursorarrow" : "hand.draw"
-        )
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        if kind == .interactionSpine {
-            Button {
-                let result = interactionProfileDetails()
-                currentInteractionDetails = result.details
-                interactionDetailsError = result.error
-                showAdjustments = false
-                showInteractionDetails = true
-            } label: {
-                let detected = wallpaper.lobbyProfileBookmark != nil
-                Label(
-                    detected ? "Interaction data detected" : "Interaction data not confirmed",
-                    systemImage: detected ? "checkmark.circle" : "exclamationmark.triangle"
-                )
-            }
-            .buttonStyle(.link)
-            .font(.caption)
-        }
-    }
-
-    private func slider(
-        _ title: String, value: Binding<Double>, range: ClosedRange<Double>, format: String
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(title).font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Text(String(format: format, value.wrappedValue)).font(.caption.monospacedDigit())
-            }
-            Slider(value: value, in: range)
-                .onChange(of: value.wrappedValue) { _ in persistPlacement() }
-        }
-    }
-
-    private func loadPlacement(for animation: String) {
-        let placement = placementsByAnimation[animation] ?? wallpaper.spinePlacementsByAnimation[animation]
-            ?? SpineAnimationPlacement()
-        scale = placement.scale
-        offsetX = placement.offsetX
-        offsetY = placement.offsetY
-    }
-
-    private func persistPlacement() {
-        guard !selectedAnimation.isEmpty else { return }
-        placementsByAnimation[selectedAnimation] = SpineAnimationPlacement(
-            scale: scale,
-            offsetX: offsetX,
-            offsetY: offsetY
-        )
-        updatePlacement(selectedAnimation, scale, offsetX, offsetY)
     }
 }
