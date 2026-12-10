@@ -369,9 +369,7 @@ struct LobbyInteractionProfile {
                 bodyTouches += records
             } else if let records = try? decoder.decode([LobbyClip].self, from: data) {
                 for clip in records { clips["\(clip.pathID)"] = clip }
-            } else if let records = try? decoder.decode([LobbyBackground].self, from: data),
-                      let background = records.first
-            {
+            } else if let background = (try? decoder.decode([LobbyBackground].self, from: data))?.first {
                 sceneLayout = SceneLayout(
                     skeletonRootName: background.skeletonRoot.gameObject,
                     mostWideScale: background.uiManualScaleByAspect.mostWideScale,

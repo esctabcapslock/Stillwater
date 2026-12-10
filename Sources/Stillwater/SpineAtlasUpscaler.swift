@@ -4,6 +4,16 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
+/// Source crop origin in model output, destination origin in the result, and the size to copy.
+struct BlendRegion {
+    let cropX: Int
+    let cropY: Int
+    let destX: Int
+    let destY: Int
+    let width: Int
+    let height: Int
+}
+
 /// RGBA pixels with premultiplied alpha, row-major, 8 bits per channel.
 struct PremultipliedImage {
     var width: Int
@@ -67,9 +77,9 @@ struct PremultipliedImage {
         guard CGImageDestinationFinalize(target) else { throw CocoaError(.fileWriteUnknown) }
     }
 
-    func hasVisiblePixels(x: Int, y: Int, width rectWidth: Int, height rectHeight: Int) -> Bool {
-        let minX = max(0, x), maxX = min(width, x + rectWidth)
-        let minY = max(0, y), maxY = min(height, y + rectHeight)
+    func hasVisiblePixels(originX: Int, originY: Int, width rectWidth: Int, height rectHeight: Int) -> Bool {
+        let minX = max(0, originX), maxX = min(width, originX + rectWidth)
+        let minY = max(0, originY), maxY = min(height, originY + rectHeight)
         guard minX < maxX, minY < maxY else { return false }
         for row in minY ..< maxY {
             for column in minX ..< maxX where bytes[(row * width + column) * 4 + 3] != 0 { return true }
@@ -130,14 +140,11 @@ struct PremultipliedImage {
     }
 
     /// Replaces color from straight-color model output, premultiplying by this image's alpha.
-    mutating func blendColor(
-        from output: [UInt8], outputWidth: Int, cropX: Int, cropY: Int,
-        destX: Int, destY: Int, width copyWidth: Int, height copyHeight: Int
-    ) {
-        for row in 0 ..< copyHeight {
-            for column in 0 ..< copyWidth {
-                let src = ((cropY + row) * outputWidth + cropX + column) * 4
-                let dst = ((destY + row) * width + destX + column) * 4
+    mutating func blendColor(from output: [UInt8], outputWidth: Int, region: BlendRegion) {
+        for row in 0 ..< region.height {
+            for column in 0 ..< region.width {
+                let src = ((region.cropY + row) * outputWidth + region.cropX + column) * 4
+                let dst = ((region.destY + row) * width + region.destX + column) * 4
                 let alpha = Int(bytes[dst + 3])
                 bytes[dst] = UInt8((Int(output[src]) * alpha + 127) / 255)
                 bytes[dst + 1] = UInt8((Int(output[src + 1]) * alpha + 127) / 255)

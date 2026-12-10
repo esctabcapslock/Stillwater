@@ -39,15 +39,19 @@ final class CoreMLTileUpscaler {
             for tileX in stride(from: 0, to: source.width, by: core) {
                 let coreWidth = min(core, source.width - tileX), coreHeight = min(core, source.height - tileY)
                 guard source.hasVisiblePixels(
-                    x: tileX - margin, y: tileY - margin, width: coreWidth + 2 * margin, height: coreHeight + 2 * margin
+                    originX: tileX - margin, originY: tileY - margin,
+                    width: coreWidth + 2 * margin, height: coreHeight + 2 * margin
                 ) else { continue }
                 source.fillWindow(&window, from: color, size: size, originX: tileX - margin, originY: tileY - margin)
                 let output = try predict(window: window)
                 result.blendColor(
-                    from: output, outputWidth: size * scale,
-                    cropX: margin * scale, cropY: margin * scale,
-                    destX: tileX * scale, destY: tileY * scale,
-                    width: coreWidth * scale, height: coreHeight * scale
+                    from: output,
+                    outputWidth: size * scale,
+                    region: BlendRegion(
+                        cropX: margin * scale, cropY: margin * scale,
+                        destX: tileX * scale, destY: tileY * scale,
+                        width: coreWidth * scale, height: coreHeight * scale
+                    )
                 )
             }
         }
@@ -55,79 +59,89 @@ final class CoreMLTileUpscaler {
 
     /// Returns RGBA bytes for a `size * scale` square output.
     private func predict(window: [UInt8]) throws -> [UInt8] {
-        let size = inputSize, outSize = inputSize * Self.scale
-        let provider: MLFeatureProvider
-        if usesImageIO {
-            var buffer: CVPixelBuffer?
-            CVPixelBufferCreate(
-                kCFAllocatorDefault, size, size, kCVPixelFormatType_32BGRA,
-                [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer
-            )
-            guard let buffer else { throw CocoaError(.fileWriteUnknown) }
-            CVPixelBufferLockBaseAddress(buffer, [])
-            let base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
-            let stride = CVPixelBufferGetBytesPerRow(buffer)
-            for row in 0 ..< size {
-                for column in 0 ..< size {
-                    let src = (row * size + column) * 4, dst = row * stride + column * 4
-                    base[dst] = window[src + 2]
-                    base[dst + 1] = window[src + 1]
-                    base[dst + 2] = window[src]
-                    base[dst + 3] = 255
-                }
-            }
-            CVPixelBufferUnlockBaseAddress(buffer, [])
-            provider = try MLDictionaryFeatureProvider(dictionary: [inputName: MLFeatureValue(pixelBuffer: buffer)])
-        } else {
-            let array = try MLMultiArray(shape: [1, 3, NSNumber(value: size), NSNumber(value: size)], dataType: .float32)
-            let pointer = array.dataPointer.assumingMemoryBound(to: Float.self)
-            let channelStride = array.strides[1].intValue, rowStride = array.strides[2].intValue
-            let columnStride = array.strides[3].intValue
-            for row in 0 ..< size {
-                for column in 0 ..< size {
-                    let src = (row * size + column) * 4
-                    for channel in 0 ..< 3 {
-                        pointer[channel * channelStride + row * rowStride + column * columnStride] =
-                            Float(window[src + channel]) / 255
-                    }
-                }
-            }
-            provider = try MLDictionaryFeatureProvider(dictionary: [inputName: MLFeatureValue(multiArray: array)])
-        }
-
+        let feature = usesImageIO ? try imageFeature(from: window) : try arrayFeature(from: window)
+        let provider = try MLDictionaryFeatureProvider(dictionary: [inputName: feature])
         let prediction = try model.prediction(from: provider)
-        var output = [UInt8](repeating: 255, count: outSize * outSize * 4)
-        if usesImageIO {
-            guard let buffer = prediction.featureValue(for: outputName)?.imageBufferValue else {
-                throw CocoaError(.fileReadUnknown)
+        guard let value = prediction.featureValue(for: outputName) else { throw CocoaError(.fileReadUnknown) }
+        return try usesImageIO ? imageOutput(from: value) : arrayOutput(from: value)
+    }
+
+    private var outputSize: Int { inputSize * Self.scale }
+
+    private func imageFeature(from window: [UInt8]) throws -> MLFeatureValue {
+        let size = inputSize
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(
+            kCFAllocatorDefault, size, size, kCVPixelFormatType_32BGRA,
+            [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer
+        )
+        guard let buffer else { throw CocoaError(.fileWriteUnknown) }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
+        let stride = CVPixelBufferGetBytesPerRow(buffer)
+        for row in 0 ..< size {
+            for column in 0 ..< size {
+                let src = (row * size + column) * 4, dst = row * stride + column * 4
+                base[dst] = window[src + 2]
+                base[dst + 1] = window[src + 1]
+                base[dst + 2] = window[src]
+                base[dst + 3] = 255
             }
-            CVPixelBufferLockBaseAddress(buffer, .readOnly)
-            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-            let base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
-            let stride = CVPixelBufferGetBytesPerRow(buffer)
-            for row in 0 ..< outSize {
-                for column in 0 ..< outSize {
-                    let src = row * stride + column * 4, dst = (row * outSize + column) * 4
-                    output[dst] = base[src + 2]
-                    output[dst + 1] = base[src + 1]
-                    output[dst + 2] = base[src]
+        }
+        return MLFeatureValue(pixelBuffer: buffer)
+    }
+
+    private func arrayFeature(from window: [UInt8]) throws -> MLFeatureValue {
+        let size = inputSize
+        let array = try MLMultiArray(shape: [1, 3, NSNumber(value: size), NSNumber(value: size)], dataType: .float32)
+        let pointer = array.dataPointer.assumingMemoryBound(to: Float.self)
+        let strides = array.strides.map(\.intValue)
+        for row in 0 ..< size {
+            for column in 0 ..< size {
+                let src = (row * size + column) * 4
+                for channel in 0 ..< 3 {
+                    pointer[channel * strides[1] + row * strides[2] + column * strides[3]] =
+                        Float(window[src + channel]) / 255
                 }
             }
-        } else {
-            guard let array = prediction.featureValue(for: outputName)?.multiArrayValue else {
-                throw CocoaError(.fileReadUnknown)
+        }
+        return MLFeatureValue(multiArray: array)
+    }
+
+    private func imageOutput(from value: MLFeatureValue) throws -> [UInt8] {
+        guard let buffer = value.imageBufferValue else { throw CocoaError(.fileReadUnknown) }
+        let outSize = outputSize
+        var output = [UInt8](repeating: 255, count: outSize * outSize * 4)
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
+        let stride = CVPixelBufferGetBytesPerRow(buffer)
+        for row in 0 ..< outSize {
+            for column in 0 ..< outSize {
+                let src = row * stride + column * 4, dst = (row * outSize + column) * 4
+                output[dst] = base[src + 2]
+                output[dst + 1] = base[src + 1]
+                output[dst + 2] = base[src]
             }
-            let channelStride = array.strides[1].intValue, rowStride = array.strides[2].intValue
-            let columnStride = array.strides[3].intValue
-            guard array.dataType == .float32 else { throw CocoaError(.featureUnsupported) }
-            let values = array.dataPointer.assumingMemoryBound(to: Float.self)
-            for row in 0 ..< outSize {
-                for column in 0 ..< outSize {
-                    let dst = (row * outSize + column) * 4
-                    for channel in 0 ..< 3 {
-                        let value = values[channel * channelStride + row * rowStride + column * columnStride]
-                        output[dst + channel] = UInt8(max(0, min(255, (value * 255).rounded())))
-                    }
+        }
+        return output
+    }
+
+    private func arrayOutput(from value: MLFeatureValue) throws -> [UInt8] {
+        guard let array = value.multiArrayValue, array.dataType == .float32 else {
+            throw CocoaError(.featureUnsupported)
+        }
+        let outSize = outputSize
+        var output = [UInt8](repeating: 255, count: outSize * outSize * 4)
+        let values = array.dataPointer.assumingMemoryBound(to: Float.self)
+        let strides = array.strides.map(\.intValue)
+        for row in 0 ..< outSize {
+            for column in 0 ..< outSize {
+                let dst = (row * outSize + column) * 4
+                for channel in 0 ..< 3 {
+                    let sample = values[channel * strides[1] + row * strides[2] + column * strides[3]]
+                    output[dst + channel] = UInt8(max(0, min(255, (sample * 255).rounded())))
                 }
             }
         }

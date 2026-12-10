@@ -122,7 +122,7 @@ private struct SpineSettingsView: View {
                 }
                 Text(
                     "Models run on the Neural Engine. Files are downloaded once and checked against a fixed hash. "
-                        + "Each model keeps its license text beside the files; see THIRD_PARTY_NOTICES.md."
+                        + "Each model keeps its license text beside the files; see the Licenses section of README.md."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)

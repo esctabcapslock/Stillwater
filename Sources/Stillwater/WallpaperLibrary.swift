@@ -216,13 +216,42 @@ final class WallpaperLibrary: ObservableObject {
         desktopManager.setSpineInteractionEnabled(spineInteractionEnabled)
     }
 
-    func startIfNeeded() {
-        guard !didStart else { return }
-        didStart = true
+    private func observeUpscaleModelRemoval() {
         UpscaleModelStore.shared.onRemove = { [weak self] id in
             guard let self, spineUpscaleMode == .model(id) else { return }
             setSpineUpscaleMode(.off)
         }
+    }
+
+    /// Loads a sample folder as a temporary wallpaper on its idle pose; returns false when it cannot be loaded.
+    private func applyDesktopCaptureSample(from sampleDirectory: URL) -> Bool {
+        do {
+            var wallpaper = try makeInteractionWallpaper(from: sampleDirectory)
+            if let idleAnimation = idleAnimationName(for: wallpaper) {
+                wallpaper.spineAnimation = idleAnimation
+            }
+            temporaryCaptureWallpaperIDs.insert(wallpaper.id)
+            wallpapers.insert(wallpaper, at: 0)
+            apply(wallpaper)
+            return true
+        } catch {
+            NSLog("Desktop capture sample could not be loaded: %@", String(reflecting: error))
+            return false
+        }
+    }
+
+    private func idleAnimationName(for wallpaper: Wallpaper) -> String? {
+        guard let profileBookmark = wallpaper.lobbyProfileBookmark,
+              let profileURL = try? resolveBookmark(profileBookmark),
+              let profile = try? LobbyInteractionProfile.load(from: profileURL)
+        else { return nil }
+        return profile.idleAnimationName
+    }
+
+    func startIfNeeded() {
+        guard !didStart else { return }
+        didStart = true
+        observeUpscaleModelRemoval()
         if let captureDirectory = Self.batchCaptureDirectoryFromArguments() {
             let sampleDirectories = Self.batchCaptureSampleDirectoriesFromArguments()
             Task { @MainActor [weak self] in
@@ -245,20 +274,7 @@ final class WallpaperLibrary: ObservableObject {
         }
         if let captureDirectory = Self.desktopCaptureDirectoryFromArguments() {
             if let sampleDirectory = Self.desktopCaptureSampleDirectoryFromArguments() {
-                do {
-                    var wallpaper = try makeInteractionWallpaper(from: sampleDirectory)
-                    if let profileBookmark = wallpaper.lobbyProfileBookmark,
-                       let profileURL = try? resolveBookmark(profileBookmark),
-                       let profile = try? LobbyInteractionProfile.load(from: profileURL),
-                       let idleAnimation = profile.idleAnimationName
-                    {
-                        wallpaper.spineAnimation = idleAnimation
-                    }
-                    temporaryCaptureWallpaperIDs.insert(wallpaper.id)
-                    wallpapers.insert(wallpaper, at: 0)
-                    apply(wallpaper)
-                } catch {
-                    NSLog("Desktop capture sample could not be loaded: %@", String(reflecting: error))
+                guard applyDesktopCaptureSample(from: sampleDirectory) else {
                     NSApplication.shared.terminate(nil)
                     return
                 }
