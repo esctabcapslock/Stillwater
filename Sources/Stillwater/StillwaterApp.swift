@@ -1,3 +1,5 @@
+import Spine
+import SpineiOS
 import SwiftUI
 
 @main
@@ -6,6 +8,8 @@ struct StillwaterApp: App {
 
     init() {
         NSApplication.shared.setActivationPolicy(.regular)
+        SpineBlending.linear = true
+        SpineiOSBlending.linear = true
     }
 
     var body: some Scene {

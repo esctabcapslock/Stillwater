@@ -352,8 +352,6 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
         view.framebufferOnly = false
         view.sampleCount = SpineRenderingSettings.sampleCount()
         view.preferredFramesPerSecond = SpineRenderingSettings.frameRate
-        view.sampleCount = SpineRenderingSettings.sampleCount()
-        view.preferredFramesPerSecond = SpineRenderingSettings.frameRate
         let host = SpineInteractionHostView(
             content: view,
             placement: placement,
