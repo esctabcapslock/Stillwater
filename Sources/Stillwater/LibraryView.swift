@@ -305,7 +305,7 @@ private struct WallpaperTile: View {
                     }
                     .buttonStyle(.borderless)
                     .help(kind == .video ? "Sound and subtitles" : "Animation, scale, and position")
-                    .popover(isPresented: $showAdjustments, arrowEdge: .bottom) { adjustments }
+                    .popover(isPresented: $showAdjustments, arrowEdge: .top) { adjustments }
                 }
                 Button(isActive ? "Applied" : "Apply", action: apply)
                     .buttonStyle(.bordered)

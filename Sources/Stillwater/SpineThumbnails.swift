@@ -4,7 +4,10 @@ import UniformTypeIdentifiers
 
 /// Small JPEG thumbnails of the first rendered frame, so library tiles do not need a live Spine view.
 enum SpineThumbnailStore {
-    static let width = 480
+    static let width = 800
+    /// Thumbnails are rendered zoomed out to this placement scale so later shrinking still finds art.
+    static let captureScale: CGFloat = 0.6
+    private static let version = "v2"
 
     static var directory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -13,7 +16,7 @@ enum SpineThumbnailStore {
 
     static func url(for id: UUID, animation: String) -> URL {
         let safe = animation.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "default"
-        return directory.appendingPathComponent("\(id.uuidString)-\(safe).jpg")
+        return directory.appendingPathComponent("\(id.uuidString)-\(version)-\(safe).jpg")
     }
 
     /// Deletes every stored thumbnail of one wallpaper (one file per animation).
@@ -26,7 +29,7 @@ enum SpineThumbnailStore {
 
     /// Deletes thumbnails whose wallpaper is no longer in the library.
     static func removeOrphans(keeping ids: Set<UUID>) {
-        let kept = ids.map { $0.uuidString + "-" }
+        let kept = ids.map { $0.uuidString + "-\(version)-" }
         for file in storedFiles() where !kept.contains(where: { file.lastPathComponent.hasPrefix($0) }) {
             try? FileManager.default.removeItem(at: file)
         }
@@ -109,6 +112,9 @@ final class SpineThumbnailService {
         let screen = NSScreen.main?.frame.size ?? CGSize(width: 1280, height: 720)
         let size = CGSize(width: 480, height: 480 * screen.height / max(1, screen.width))
         let window = view.window == nil ? SpinePreviewCapture.hostOffscreen(view, size: size) : nil
+        if window != nil {
+            (view as? SpinePlacementUpdating)?.updatePlacement(SpinePlacement(scale: SpineThumbnailStore.captureScale))
+        }
         defer {
             if let window {
                 window.contentView = nil
@@ -172,7 +178,8 @@ final class StaticSpineImageView: NSView, SpinePlacementUpdating {
         imageLayer.bounds = bounds
         imageLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         imageLayer.position = CGPoint(x: bounds.midX + placement.offsetX, y: bounds.midY - placement.offsetY)
-        imageLayer.transform = CATransform3DMakeScale(placement.scale, placement.scale, 1)
+        let scale = placement.scale / SpineThumbnailStore.captureScale
+        imageLayer.transform = CATransform3DMakeScale(scale, scale, 1)
         CATransaction.commit()
     }
 }

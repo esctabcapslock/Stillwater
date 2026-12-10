@@ -22,6 +22,9 @@ protocol SpineRuntimeAdapter {
     ) async throws -> SpineRuntimeView
 }
 
+extension Spine.SpineUIView: SpineCameraAdjustable {}
+extension SpineiOS.SpineUIView: SpineCameraAdjustable {}
+
 struct SpineAnimationInfo: Codable, Equatable, Identifiable {
     var name: String
     var duration: Double
@@ -356,7 +359,8 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
             content: view,
             placement: placement,
             showsPointerMarker: showsPointerMarker,
-            debugOverlayEnabled: debugOverlayEnabled
+            debugOverlayEnabled: debugOverlayEnabled,
+            cameraBounds: cameraBounds
         )
         onTouchProbe = { hit in
             let area = hit.radius > 0 ? "circle r\(Int(hit.radius))" : "Spine bounding box"
@@ -856,7 +860,8 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
             content: view,
             placement: placement,
             showsPointerMarker: showsPointerMarker,
-            debugOverlayEnabled: debugOverlayEnabled
+            debugOverlayEnabled: debugOverlayEnabled,
+            cameraBounds: cameraBounds
         )
         onTouchProbe = { hit in
             let area = hit.radius > 0 ? "circle r\(Int(hit.radius))" : "Spine bounding box"

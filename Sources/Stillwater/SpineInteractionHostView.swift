@@ -16,6 +16,12 @@ protocol SpineDesktopPointerMarkerUpdating: AnyObject {
     func updateDesktopPointerMarker(at normalizedPosition: CGPoint?)
 }
 
+/// A Spine view whose camera rectangle can change, so shrinking can reveal art beyond the original frame.
+@MainActor
+protocol SpineCameraAdjustable: AnyObject {
+    func setCameraBounds(_ rect: CGRect)
+}
+
 @MainActor
 protocol SpineDebugOverlayUpdating: AnyObject {
     func setDebugOverlayEnabled(_ enabled: Bool)
@@ -36,14 +42,18 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
     private let clickOverlay = SpinePointerOverlayView(frame: .zero)
     private var placement: SpinePlacement
     private var showsPointerMarker: Bool
+    private let baseCameraBounds: CGRect?
+    private var appliedZoomOut: CGFloat = 1
     var onPointerMove: ((CGPoint?, Bool) -> Void)?
 
     init(
         content: NSView,
         placement: SpinePlacement,
         showsPointerMarker: Bool,
-        debugOverlayEnabled: Bool = false
+        debugOverlayEnabled: Bool = false,
+        cameraBounds: CGRect? = nil
     ) {
+        baseCameraBounds = cameraBounds
         self.content = content
         self.placement = placement
         self.showsPointerMarker = showsPointerMarker
@@ -71,10 +81,32 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
         layoutSubtreeIfNeeded()
     }
 
+    /// How much larger than the host the content is rendered while shrunk, so art beyond the frame stays visible.
+    /// Capped to bound the extra GPU work.
+    private var zoomOut: CGFloat {
+        guard baseCameraBounds != nil, content is SpineCameraAdjustable else { return 1 }
+        return min(2, max(1, 1 / max(placement.scale, 0.001)))
+    }
+
     override func layout() {
         super.layout()
-        content.frame = bounds
-        content.autoresizingMask = [.width, .height]
+        let zoomOut = zoomOut
+        content.frame = CGRect(
+            x: bounds.midX - bounds.width * zoomOut / 2,
+            y: bounds.midY - bounds.height * zoomOut / 2,
+            width: bounds.width * zoomOut,
+            height: bounds.height * zoomOut
+        )
+        content.autoresizingMask = []
+        if zoomOut != appliedZoomOut, let base = baseCameraBounds, let camera = content as? SpineCameraAdjustable {
+            appliedZoomOut = zoomOut
+            camera.setCameraBounds(CGRect(
+                x: base.midX - base.width * zoomOut / 2,
+                y: base.midY - base.height * zoomOut / 2,
+                width: base.width * zoomOut,
+                height: base.height * zoomOut
+            ))
+        }
         clickOverlay.frame = bounds
         clickOverlay.autoresizingMask = [.width, .height]
         content.wantsLayer = true
@@ -127,7 +159,7 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
 
     var capturePresentation: SpineCapturePresentation {
         SpineCapturePresentation(
-            scale: placement.scale,
+            scale: placement.scale * zoomOut,
             offsetX: placement.offsetX,
             offsetY: placement.offsetY
         )
@@ -142,22 +174,21 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
 
     private func spinePoint(fromHostPoint point: CGPoint) -> CGPoint {
         let scale = max(placement.scale, 0.001)
+        let size = content.bounds.size
         let contentPoint = CGPoint(
-            x: bounds.midX + (point.x - bounds.midX - placement.offsetX) / scale,
-            y: bounds.midY + (point.y - bounds.midY + placement.offsetY) / scale
+            x: size.width / 2 + (point.x - bounds.midX - placement.offsetX) / scale,
+            y: size.height / 2 + (point.y - bounds.midY + placement.offsetY) / scale
         )
-        return CGPoint(
-            x: contentPoint.x,
-            y: bounds.height - contentPoint.y
-        )
+        return CGPoint(x: contentPoint.x, y: size.height - contentPoint.y)
     }
 
     private func hostPoint(fromSpinePoint point: CGPoint) -> CGPoint {
-        let appKitPoint = CGPoint(x: point.x, y: bounds.height - point.y)
+        let size = content.bounds.size
+        let appKitPoint = CGPoint(x: point.x, y: size.height - point.y)
         let scale = placement.scale
         return CGPoint(
-            x: bounds.midX + (appKitPoint.x - bounds.midX) * scale + placement.offsetX,
-            y: bounds.midY + (appKitPoint.y - bounds.midY) * scale - placement.offsetY
+            x: bounds.midX + (appKitPoint.x - size.width / 2) * scale + placement.offsetX,
+            y: bounds.midY + (appKitPoint.y - size.height / 2) * scale - placement.offsetY
         )
     }
 }
