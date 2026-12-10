@@ -293,7 +293,10 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
                     controller: controller
                 )
                 let probe = talk.debugState(
-                    hit: hit, label: "\(rigState) · \(rigName)", state: rigState, overlays: overlays
+                    hit: hit,
+                    label: "\(rigState) · \(rigName)" + Self.motionSummary42(controller),
+                    state: rigState,
+                    overlays: overlays
                 )
                 onProfileProbe?(probe.hit, probe.label, probe.overlays)
                 return
@@ -518,6 +521,14 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
                 max(rig.minLocalPos.y, rig.origLocalPos.y + deltaY + rig.boneCenterOffset.y)
             ) * 100
         )
+    }
+
+    /// " · T0 Idle_01 · T1 Pat_01_M" for the tracks that currently play something.
+    private static func motionSummary42(_ controller: Spine.SpineController) -> String {
+        let names = (0 ..< 4).compactMap { track in
+            controller.animationState.getCurrent(trackIndex: Int32(track)).map { "T\(track) \($0.animation.name)" }
+        }
+        return names.isEmpty ? "" : " · " + names.joined(separator: " · ")
     }
 
     private static func playProfileClip42(
@@ -849,7 +860,7 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
                 )
                 let probe = talk.debugState(
                     hit: activeRig != nil || pointerDownAt != nil || hitRig != nil,
-                    label: "\(rigState) · \(rigName)",
+                    label: "\(rigState) · \(rigName)" + Self.motionSummary43(controller),
                     state: rigState,
                     overlays: overlays
                 )
@@ -1016,6 +1027,13 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
             }
         }
         return SpineRuntimeView(view: host, metadata: metadata)
+    }
+
+    private static func motionSummary43(_ controller: SpineiOS.SpineController) -> String {
+        let names = (0 ..< 4).compactMap { track in
+            controller.animationState.getTrack(track).map { "T\(track) \($0.animation.name)" }
+        }
+        return names.isEmpty ? "" : " · " + names.joined(separator: " · ")
     }
 
     private static func playProfileClip43(
