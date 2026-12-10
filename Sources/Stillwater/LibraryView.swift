@@ -87,6 +87,7 @@ struct LibraryView: View {
                 .buttonStyle(.bordered)
                 .disabled(library.activeWallpaperID == nil)
                 .help("Save a full-size PNG of the active Spine preview, including debug overlays.")
+                SpineUpscaleStatusLabel(status: library.spineUpscaleStatus)
                 if library.spineInteractionEnabled {
                     Label(
                         library.isSpineDragging ? "Drag detected" : "Enabled · hold and drag on desktop",

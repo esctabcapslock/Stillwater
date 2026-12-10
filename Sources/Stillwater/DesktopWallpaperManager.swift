@@ -7,6 +7,7 @@ final class DesktopWallpaperManager {
     private var activeURLs: [(url: URL, scoped: Bool)] = []
     private var pendingSpineLoadID: UUID?
     var onPlaybackError: ((Error) -> Void)?
+    var onUpscaleStatus: ((SpineUpscaleStatus) -> Void)?
     private var spineInteractionEnabled = false
     private var globalInteractionMonitor: Any?
     private var activeSpinePlacement = SpinePlacement()
@@ -144,6 +145,7 @@ final class DesktopWallpaperManager {
 
     func showVideo(at url: URL, audioEnabled: Bool, subtitlesEnabled: Bool) {
         pendingSpineLoadID = nil
+        onUpscaleStatus?(.off)
         guard FileManager.default.isReadableFile(atPath: url.path) else {
             onPlaybackError?(CocoaError(.fileReadNoPermission))
             return
@@ -231,6 +233,7 @@ final class DesktopWallpaperManager {
             let adapter = try SpineRuntimeRegistry.adapter(for: skeletonURL)
             runtimeVersion = adapter.runtimeVersion
             // Only the desktop window uses upscaled pages; previews and thumbnails stay small and cheap.
+            let upscaleMode = beginUpscaleStatus()
             let atlasResolution = await SpineAtlasUpscaler.resolvedAtlas(atlasURL)
             let displayAtlasURL = atlasResolution.url
             for screen in NSScreen.screens {
@@ -259,13 +262,13 @@ final class DesktopWallpaperManager {
             windows.values.forEach { $0.close() }
             windows = createdWindows
             pendingSpineLoadID = nil
-            SpineAtlasUpscaler.removeTemporaryFiles(keeping: displayAtlasURL)
-            reportUpscaleFailure(atlasResolution)
+            finishUpscale(atlasResolution, mode: upscaleMode)
             createdWindows.values.forEach { $0.orderFrontRegardless() }
         } catch {
             guard pendingSpineLoadID == requestID else { return }
             createdWindows.values.forEach { $0.close() }
             pendingSpineLoadID = nil
+            onUpscaleStatus?(.off)
             onPlaybackError?(
                 SpineFileDiagnostics.logLoadFailure(
                     error,
@@ -277,17 +280,9 @@ final class DesktopWallpaperManager {
         }
     }
 
-    private func reportUpscaleFailure(_ resolution: SpineAtlasUpscaler.Resolution) {
-        guard let failure = resolution.failure else { return }
-        onPlaybackError?(NSError(
-            domain: "Stillwater.Upscale",
-            code: 1,
-            userInfo: [NSLocalizedDescriptionKey: "Upscaling failed, so the original resolution is shown: \(failure)"]
-        ))
-    }
-
     func closeAll() {
         pendingSpineLoadID = nil
+        onUpscaleStatus?(.off)
         windows.values.forEach { $0.close() }
         windows.removeAll()
         stopActiveAccess()
@@ -344,5 +339,26 @@ extension DesktopWallpaperManager {
             encoding: .utf8
         )
         return report.count > 1
+    }
+
+    private func beginUpscaleStatus() -> SpineUpscaleMode {
+        let mode = SpineRenderingSettings.upscaleMode
+        if mode != .off { onUpscaleStatus?(.processing(mode.displayName)) }
+        return mode
+    }
+
+    /// Deletes superseded temporary pages, then publishes whether upscaling was applied.
+    private func finishUpscale(_ resolution: SpineAtlasUpscaler.Resolution, mode: SpineUpscaleMode) {
+        SpineAtlasUpscaler.removeTemporaryFiles(keeping: resolution.url)
+        guard let failure = resolution.failure else {
+            onUpscaleStatus?(mode == .off ? .off : .applied(mode.displayName))
+            return
+        }
+        onUpscaleStatus?(.failed(failure))
+        onPlaybackError?(NSError(
+            domain: "Stillwater.Upscale",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "Upscaling failed, so the original resolution is shown: \(failure)"]
+        ))
     }
 }

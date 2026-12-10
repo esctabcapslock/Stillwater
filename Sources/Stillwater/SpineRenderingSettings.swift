@@ -56,6 +56,51 @@ enum SpineUpscaleMode: Hashable {
     }
 }
 
+extension SpineUpscaleMode {
+    var displayName: String {
+        switch self {
+        case .off: "Off"
+        case let .lanczos(factor): "Lanczos \(factor)x"
+        case let .model(id): UpscaleModelCatalog.model(id: id).map { "\($0.name) (4x)" } ?? id
+        }
+    }
+}
+
+/// Whether the desktop wallpaper is currently showing upscaled atlas pages.
+enum SpineUpscaleStatus: Equatable {
+    case off
+    case processing(String)
+    case applied(String)
+    case failed(String)
+}
+
+/// One-line status shown in the library header and in settings.
+struct SpineUpscaleStatusLabel: View {
+    let status: SpineUpscaleStatus
+
+    var body: some View {
+        switch status {
+        case .off:
+            EmptyView()
+        case let .processing(name):
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Upscaling: \(name)…")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        case let .applied(name):
+            Label("Upscaled: \(name)", systemImage: "checkmark.seal.fill")
+                .font(.caption)
+                .foregroundStyle(.green)
+        case .failed:
+            Label("Upscaling failed · original resolution", systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.red)
+        }
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var library: WallpaperLibrary
 
@@ -95,6 +140,7 @@ private struct SpineSettingsView: View {
                         Text("\(model.name) (4x)").tag(SpineUpscaleMode.model(model.id))
                     }
                 }
+                SpineUpscaleStatusLabel(status: library.spineUpscaleStatus)
                 Text(
                     "Resizes atlas pages each time the wallpaper is applied and keeps nothing between launches. "
                         + "Sharper on large displays; larger factors take longer to apply. "

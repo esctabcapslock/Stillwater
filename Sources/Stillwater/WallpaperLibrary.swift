@@ -175,6 +175,7 @@ final class WallpaperLibrary: ObservableObject {
     @Published private(set) var spineDebugMode = UserDefaults.standard.bool(forKey: "Stillwater.spineDebugMode")
     @Published private(set) var spineAntialiasingEnabled = SpineRenderingSettings.antialiasingEnabled
     @Published private(set) var spineUpscaleMode = SpineRenderingSettings.upscaleMode
+    @Published private(set) var spineUpscaleStatus = SpineUpscaleStatus.off
     @Published var errorMessage: String?
 
     private let storageURL: URL
@@ -193,6 +194,9 @@ final class WallpaperLibrary: ObservableObject {
         storageURL = directory.appendingPathComponent("Library.json")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         desktopManager.setSpineDebugMode(spineDebugMode)
+        desktopManager.onUpscaleStatus = { [weak self] status in
+            self?.spineUpscaleStatus = status
+        }
         desktopManager.onPlaybackError = { [weak self] error in
             if let diagnostic = error as? SpineDiagnosticError {
                 self?.errorMessage = diagnostic.userFacingMessage
