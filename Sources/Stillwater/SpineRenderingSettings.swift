@@ -112,7 +112,7 @@ extension SpineUpscaleMode {
 /// Whether the desktop wallpaper is currently showing upscaled atlas pages.
 enum SpineUpscaleStatus: Equatable {
     case off
-    case processing(name: String, fraction: Double, remaining: TimeInterval?)
+    case processing(name: String, fraction: Double, startedAt: Date)
     case applied(String)
     case failed(String)
 }
@@ -125,10 +125,14 @@ struct SpineUpscaleStatusLabel: View {
         switch status {
         case .off:
             EmptyView()
-        case let .processing(name, fraction, remaining):
+        case let .processing(name, fraction, startedAt):
             HStack(spacing: 8) {
                 ProgressView(value: fraction).frame(width: 120)
-                Text(progressText(name: name, fraction: fraction, remaining: remaining))
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(progressText(
+                        name: name, fraction: fraction, elapsed: context.date.timeIntervalSince(startedAt)
+                    ))
+                }
             }
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -144,9 +148,12 @@ struct SpineUpscaleStatusLabel: View {
     }
 }
 
-private func progressText(name: String, fraction: Double, remaining: TimeInterval?) -> String {
-    var text = "Upscaling \(name): \(Int(fraction * 100))%"
-    if let remaining, remaining >= 1 { text += " · \(formattedDuration(remaining)) left" }
+private func progressText(name: String, fraction: Double, elapsed: TimeInterval) -> String {
+    var text = "Upscaling \(name): \(Int(fraction * 100))% · \(formattedDuration(elapsed)) elapsed"
+    // The estimate is unreliable until a few percent are done.
+    if fraction > 0.03, fraction < 1 {
+        text += " · \(formattedDuration(elapsed / fraction * (1 - fraction))) left"
+    }
     return text
 }
 

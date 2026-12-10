@@ -33,6 +33,7 @@ final class CoreMLTileUpscaler {
     func refine(
         result: inout PremultipliedImage,
         from source: PremultipliedImage,
+        cancellation: UpscaleCancellation,
         progress: (Double) -> Void = { _ in }
     ) throws {
         let size = inputSize, margin = Self.margin, core = size - 2 * margin, scale = Self.scale
@@ -43,6 +44,7 @@ final class CoreMLTileUpscaler {
         var finishedTiles = 0.0
         for tileY in stride(from: 0, to: source.height, by: core) {
             for tileX in stride(from: 0, to: source.width, by: core) {
+                try cancellation.check()
                 defer {
                     finishedTiles += 1
                     progress(finishedTiles / totalTiles)

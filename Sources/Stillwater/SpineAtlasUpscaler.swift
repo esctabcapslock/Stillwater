@@ -3,6 +3,28 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
+/// Lets a newer wallpaper load stop an upscale that is no longer needed.
+final class UpscaleCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    func check() throws {
+        if isCancelled { throw CancellationError() }
+    }
+}
+
 /// Source crop origin in model output, destination origin in the result, and the size to copy.
 struct BlendRegion {
     let cropX: Int
@@ -187,19 +209,25 @@ enum SpineAtlasUpscaler {
     struct Resolution {
         let url: URL
         let failure: String?
+        var wasCancelled = false
     }
 
     /// Upscales off the main actor when enabled; falls back to the original atlas on failure.
     static func resolvedAtlas(
         _ atlasURL: URL,
+        cancellation: UpscaleCancellation = UpscaleCancellation(),
         progress: @escaping @Sendable (Double) -> Void = { _ in }
     ) async -> Resolution {
         let mode = SpineRenderingSettings.upscaleMode
         guard mode != .off else { return Resolution(url: atlasURL, failure: nil) }
         return await Task.detached(priority: .userInitiated) {
             do {
-                let url = try makeUpscaledAtlas(for: atlasURL, mode: mode, progress: progress)
+                let url = try makeUpscaledAtlas(
+                    for: atlasURL, mode: mode, cancellation: cancellation, progress: progress
+                )
                 return Resolution(url: url, failure: nil)
+            } catch is CancellationError {
+                return Resolution(url: atlasURL, failure: nil, wasCancelled: true)
             } catch {
                 NSLog("Atlas upscale failed, using original: %@", String(describing: error))
                 return Resolution(url: atlasURL, failure: error.localizedDescription)
@@ -210,6 +238,7 @@ enum SpineAtlasUpscaler {
     private static func makeUpscaledAtlas(
         for atlasURL: URL,
         mode: SpineUpscaleMode,
+        cancellation: UpscaleCancellation,
         progress: (Double) -> Void
     ) throws -> URL {
         lock.lock()
@@ -248,9 +277,10 @@ enum SpineAtlasUpscaler {
         do {
             let pageCount = Double(pageNames.count)
             for (index, name) in pageNames.enumerated() {
+                try cancellation.check()
                 let page = try PremultipliedImage.load(from: sourceDirectory.appendingPathComponent(name))
                 var result = try page.lanczos(factor: mode.factor)
-                try tileUpscaler?.refine(result: &result, from: page) { fraction in
+                try tileUpscaler?.refine(result: &result, from: page, cancellation: cancellation) { fraction in
                     progress((Double(index) + fraction) / pageCount)
                 }
                 try result.writePNG(to: directory.appendingPathComponent(name))

@@ -8,6 +8,7 @@ final class DesktopWallpaperManager {
     private var pendingSpineLoadID: UUID?
     var onPlaybackError: ((Error) -> Void)?
     var onUpscaleStatus: ((SpineUpscaleStatus) -> Void)?
+    private var upscaleCancellation: UpscaleCancellation?
     private var spineInteractionEnabled = false
     private var globalInteractionMonitor: Any?
     private var activeSpinePlacement = SpinePlacement()
@@ -145,6 +146,7 @@ final class DesktopWallpaperManager {
 
     func showVideo(at url: URL, audioEnabled: Bool, subtitlesEnabled: Bool) {
         pendingSpineLoadID = nil
+        upscaleCancellation?.cancel()
         onUpscaleStatus?(.off)
         guard FileManager.default.isReadableFile(atPath: url.path) else {
             onPlaybackError?(CocoaError(.fileReadNoPermission))
@@ -234,6 +236,7 @@ final class DesktopWallpaperManager {
             runtimeVersion = adapter.runtimeVersion
             // Only the desktop window uses upscaled pages; previews and thumbnails stay small and cheap.
             let (atlasResolution, upscaleMode) = await resolveDisplayAtlas(atlasURL)
+            if atlasResolution.wasCancelled { return }
             for screen in NSScreen.screens {
                 let runtimeView = try await adapter.makeView(
                     atlasURL: atlasResolution.url,
@@ -280,6 +283,7 @@ final class DesktopWallpaperManager {
 
     func closeAll() {
         pendingSpineLoadID = nil
+        upscaleCancellation?.cancel()
         onUpscaleStatus?(.off)
         windows.values.forEach { $0.close() }
         windows.removeAll()
@@ -340,31 +344,38 @@ extension DesktopWallpaperManager {
     }
 
     private func resolveDisplayAtlas(_ atlasURL: URL) async -> (SpineAtlasUpscaler.Resolution, SpineUpscaleMode) {
+        upscaleCancellation?.cancel()
+        let cancellation = UpscaleCancellation()
+        upscaleCancellation = cancellation
         let mode = beginUpscaleStatus()
         let resolution = await SpineAtlasUpscaler.resolvedAtlas(
-            atlasURL, progress: makeUpscaleProgressReporter(mode: mode)
+            atlasURL,
+            cancellation: cancellation,
+            progress: makeUpscaleProgressReporter(mode: mode, cancellation: cancellation)
         )
         return (resolution, mode)
     }
 
     private func beginUpscaleStatus() -> SpineUpscaleMode {
         let mode = SpineRenderingSettings.upscaleMode
-        if mode != .off { onUpscaleStatus?(.processing(name: mode.displayName, fraction: 0, remaining: nil)) }
+        if mode != .off { onUpscaleStatus?(.processing(name: mode.displayName, fraction: 0, startedAt: Date())) }
         return mode
     }
 
     /// Returns a thread-safe callback that forwards progress to the main actor, at most once per percent.
-    private func makeUpscaleProgressReporter(mode: SpineUpscaleMode) -> @Sendable (Double) -> Void {
+    private func makeUpscaleProgressReporter(
+        mode: SpineUpscaleMode,
+        cancellation: UpscaleCancellation
+    ) -> @Sendable (Double) -> Void {
         let name = mode.displayName
         let start = Date()
         let lastPercent = LockedValue(-1)
         return { [weak self] fraction in
             let percent = Int(fraction * 100)
-            guard lastPercent.exchange(percent) != percent else { return }
-            let elapsed = Date().timeIntervalSince(start)
-            let remaining: TimeInterval? = fraction > 0.03 ? elapsed / fraction * (1 - fraction) : nil
+            guard !cancellation.isCancelled, lastPercent.exchange(percent) != percent else { return }
             Task { @MainActor in
-                self?.onUpscaleStatus?(.processing(name: name, fraction: fraction, remaining: remaining))
+                guard !cancellation.isCancelled else { return }
+                self?.onUpscaleStatus?(.processing(name: name, fraction: fraction, startedAt: start))
             }
         }
     }
