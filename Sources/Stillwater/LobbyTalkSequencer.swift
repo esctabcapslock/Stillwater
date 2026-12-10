@@ -59,6 +59,7 @@ final class LobbyTalkSequencer {
     private var lockedUntil = Date.distantPast
     private var wasPressed = false
     private var pressStartedOnBody = false
+    private var hoveredBody: LobbyInteractionProfile.BodyTouch?
 
     var isLocked: Bool { Date() < lockedUntil }
 
@@ -92,11 +93,36 @@ final class LobbyTalkSequencer {
             pressStartedOnBody = true
             if !isLocked { startNextLine(profile: profile, play: play, duration: duration) }
         }
+        hoveredBody = bodyWins ? body : nil
         return isLocked || pressStartedOnBody || bodyWins ? nil : hitRig
+    }
+
+    struct ProbeState {
+        let hit: Bool
+        let label: String
+        let overlays: [SpineColliderDebugShape]
+    }
+
+    /// Debug probe values with the body touch reported as the target when it owns the pointer.
+    func debugState(
+        hit: Bool,
+        label: String,
+        state: String,
+        overlays: [SpineColliderDebugShape]
+    ) -> ProbeState {
+        guard let body = hoveredBody else { return ProbeState(hit: hit, label: label, overlays: overlays) }
+        let marked = overlays.map { shape in
+            shape.name == body.gameObject
+                ? SpineColliderDebugShape(name: shape.name, points: shape.points, isHit: true, depth: shape.depth)
+                : shape
+        }
+        let talking = isLocked ? " · talking" : ""
+        return ProbeState(hit: true, label: "\(state) · \(body.gameObject)\(talking)", overlays: marked)
     }
 
     /// Call when the pointer leaves so the next press counts as a new touch.
     func pointerLost() {
+        hoveredBody = nil
         wasPressed = false
         pressStartedOnBody = false
     }

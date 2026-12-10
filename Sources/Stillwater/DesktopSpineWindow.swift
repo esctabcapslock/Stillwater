@@ -292,7 +292,10 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
                     skeleton: controller.skeleton,
                     controller: controller
                 )
-                onProfileProbe?(hit, "\(rigState) · \(rigName)", overlays)
+                let probe = talk.debugState(
+                    hit: hit, label: "\(rigState) · \(rigName)", state: rigState, overlays: overlays
+                )
+                onProfileProbe?(probe.hit, probe.label, probe.overlays)
                 return
             }
             guard let pointerPosition else { return }
@@ -829,11 +832,13 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
                     skeleton: controller.skeleton,
                     controller: controller
                 )
-                onProfileProbe?(
-                    activeRig != nil || pointerDownAt != nil || hitRig != nil,
-                    "\(rigState) · \(rigName)",
-                    overlays
+                let probe = talk.debugState(
+                    hit: activeRig != nil || pointerDownAt != nil || hitRig != nil,
+                    label: "\(rigState) · \(rigName)",
+                    state: rigState,
+                    overlays: overlays
                 )
+                onProfileProbe?(probe.hit, probe.label, probe.overlays)
                 return
             }
             guard let pointerPosition else { return }
