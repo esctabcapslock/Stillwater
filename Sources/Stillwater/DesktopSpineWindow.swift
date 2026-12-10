@@ -93,8 +93,9 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
         guard MTLCreateSystemDefaultDevice() != nil else {
             throw NSError(domain: "Stillwater.SpineRenderer", code: 1)
         }
+        let resolvedAtlasURL = await SpineAtlasUpscaler.resolvedAtlasURL(atlasURL)
         let drawable = try await Spine.SkeletonDrawableWrapper.fromFile(
-            atlasFile: atlasURL,
+            atlasFile: resolvedAtlasURL,
             skeletonFile: skeletonURL
         )
         let metadata = SpineAnimationMetadata(
@@ -350,6 +351,8 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
             )
         )
         view.framebufferOnly = false
+        view.sampleCount = SpineRenderingSettings.sampleCount()
+        view.sampleCount = SpineRenderingSettings.sampleCount()
         let host = SpineInteractionHostView(
             content: view,
             placement: placement,
@@ -571,8 +574,9 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
         guard MTLCreateSystemDefaultDevice() != nil else {
             throw NSError(domain: "Stillwater.SpineRenderer", code: 1)
         }
+        let resolvedAtlasURL = await SpineAtlasUpscaler.resolvedAtlasURL(atlasURL)
         let drawable = try await SpineiOS.SkeletonDrawableWrapper.fromFile(
-            atlasFile: atlasURL,
+            atlasFile: resolvedAtlasURL,
             skeletonFile: skeletonURL
         )
         let interactionTargetName = lobbyProfile?.dragRigs.first?.bone

@@ -173,6 +173,8 @@ final class WallpaperLibrary: ObservableObject {
     @Published private(set) var spineInteractionEnabled =
         UserDefaults.standard.object(forKey: "Stillwater.spineInteractionEnabled") as? Bool ?? false
     @Published private(set) var spineDebugMode = UserDefaults.standard.bool(forKey: "Stillwater.spineDebugMode")
+    @Published private(set) var spineAntialiasingEnabled = SpineRenderingSettings.antialiasingEnabled
+    @Published private(set) var spineUpscaleMode = SpineRenderingSettings.upscaleMode
     @Published var errorMessage: String?
 
     private let storageURL: URL
@@ -217,6 +219,10 @@ final class WallpaperLibrary: ObservableObject {
     func startIfNeeded() {
         guard !didStart else { return }
         didStart = true
+        UpscaleModelStore.shared.onRemove = { [weak self] id in
+            guard let self, spineUpscaleMode == .model(id) else { return }
+            setSpineUpscaleMode(.off)
+        }
         if let captureDirectory = Self.batchCaptureDirectoryFromArguments() {
             let sampleDirectories = Self.batchCaptureSampleDirectoriesFromArguments()
             Task { @MainActor [weak self] in
@@ -723,6 +729,32 @@ final class WallpaperLibrary: ObservableObject {
         spineInteractionEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: "Stillwater.spineInteractionEnabled")
         desktopManager.setSpineInteractionEnabled(enabled)
+    }
+
+    func setSpineAntialiasingEnabled(_ enabled: Bool) {
+        guard spineAntialiasingEnabled != enabled else { return }
+        spineAntialiasingEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: SpineRenderingSettings.antialiasingKey)
+        refreshSpineRendering()
+    }
+
+    func setSpineUpscaleMode(_ mode: SpineUpscaleMode) {
+        guard spineUpscaleMode != mode else { return }
+        spineUpscaleMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: SpineRenderingSettings.upscaleModeKey)
+        refreshSpineRendering()
+    }
+
+    func clearSpineAtlasCache() {
+        SpineAtlasUpscaler.clearCache()
+        objectWillChange.send()
+    }
+
+    /// Rebuilds cached previews and the desktop wallpaper so new rendering options take effect.
+    private func refreshSpineRendering() {
+        spinePreviewCache.removeAll()
+        objectWillChange.send()
+        if let active = wallpapers.first(where: { $0.id == activeWallpaperID }) { apply(active) }
     }
 
     func setSpineDebugMode(_ enabled: Bool) {

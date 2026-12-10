@@ -70,6 +70,16 @@ struct LibraryView: View {
                 .tint(library.spineDebugMode ? .orange : .secondary)
                 .help("Show Spine collider outlines and tracking targets.")
                 Button {
+                    // macOS 14 renamed the selector from showPreferencesWindow:.
+                    if !NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) {
+                        NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+                    }
+                } label: {
+                    Label("Settings", systemImage: "gearshape")
+                }
+                .buttonStyle(.bordered)
+                .help("Open Spine rendering settings.")
+                Button {
                     library.exportDebugCapture()
                 } label: {
                     Label("Export Capture", systemImage: "camera")

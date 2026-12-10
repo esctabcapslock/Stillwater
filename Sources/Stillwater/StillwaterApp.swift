@@ -26,5 +26,8 @@ struct StillwaterApp: App {
                 .keyboardShortcut("o", modifiers: .command)
             }
         }
+        Settings {
+            SettingsView(library: library)
+        }
     }
 }

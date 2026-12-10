@@ -1,0 +1,165 @@
+import Metal
+import SwiftUI
+
+/// User-facing Spine rendering options, persisted in `UserDefaults`.
+enum SpineRenderingSettings {
+    static let antialiasingKey = "Stillwater.spineAntialiasing"
+    static let upscaleModeKey = "Stillwater.spineUpscaleMode"
+
+    static var antialiasingEnabled: Bool {
+        UserDefaults.standard.bool(forKey: antialiasingKey)
+    }
+
+    static var upscaleMode: SpineUpscaleMode {
+        SpineUpscaleMode(rawValue: UserDefaults.standard.string(forKey: upscaleModeKey) ?? "") ?? .off
+    }
+
+    /// The MSAA sample count to request, or 1 when anti-aliasing is off or unsupported.
+    static func sampleCount(for device: MTLDevice? = MTLCreateSystemDefaultDevice()) -> Int {
+        guard antialiasingEnabled, let device else { return 1 }
+        return [4, 2].first { device.supportsTextureSampleCount($0) } ?? 1
+    }
+}
+
+/// How atlas pages are enlarged before rendering.
+enum SpineUpscaleMode: Hashable {
+    case off
+    case lanczos(Int)
+    case model(String)
+
+    init?(rawValue: String) {
+        switch rawValue {
+        case "off": self = .off
+        case "lanczos2": self = .lanczos(2)
+        case "lanczos4": self = .lanczos(4)
+        default:
+            guard rawValue.hasPrefix("model:") else { return nil }
+            self = .model(String(rawValue.dropFirst("model:".count)))
+        }
+    }
+
+    var rawValue: String {
+        switch self {
+        case .off: "off"
+        case let .lanczos(factor): "lanczos\(factor)"
+        case let .model(id): "model:\(id)"
+        }
+    }
+
+    /// Pixel multiplier for atlas pages. Models are natively 4x and are used as-is.
+    var factor: Int {
+        switch self {
+        case .off: 1
+        case let .lanczos(factor): factor
+        case .model: CoreMLTileUpscaler.scale
+        }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var library: WallpaperLibrary
+
+    var body: some View {
+        TabView {
+            SpineSettingsView(library: library)
+                .tabItem { Label("Spine", systemImage: "figure.arms.open") }
+        }
+        .frame(width: 460)
+    }
+}
+
+private struct SpineSettingsView: View {
+    @ObservedObject var library: WallpaperLibrary
+    @ObservedObject private var modelStore = UpscaleModelStore.shared
+    @State private var cacheSize = SpineAtlasUpscaler.cacheSizeDescription()
+    private let refreshTimer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Smooth edges (MSAA)", isOn: Binding(
+                    get: { library.spineAntialiasingEnabled },
+                    set: { library.setSpineAntialiasingEnabled($0) }
+                ))
+                Text("Anti-aliases mesh outlines to remove jagged edges. Uses more GPU memory.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Picker("Upscaling", selection: Binding(
+                    get: { library.spineUpscaleMode },
+                    set: { library.setSpineUpscaleMode($0) }
+                )) {
+                    Text("Off").tag(SpineUpscaleMode.off)
+                    Text("Lanczos 2x").tag(SpineUpscaleMode.lanczos(2))
+                    Text("Lanczos 4x").tag(SpineUpscaleMode.lanczos(4))
+                    ForEach(UpscaleModelCatalog.models.filter { modelStore.isInstalled($0) }) { model in
+                        Text("\(model.name) (4x)").tag(SpineUpscaleMode.model(model.id))
+                    }
+                }
+                Text(
+                    "Resizes atlas pages once and caches them. Sharper on large displays. "
+                        + "2x uses about 4x the texture memory and 4x uses about 16x, so prefer 2x unless needed. "
+                        + "Models always render at 4x."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                HStack {
+                    Text("Cache: \(cacheSize)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Clear Cache") {
+                        library.clearSpineAtlasCache()
+                        cacheSize = SpineAtlasUpscaler.cacheSizeDescription()
+                    }
+                    .controlSize(.small)
+                }
+            }
+            Section("Upscaling models") {
+                ForEach(UpscaleModelCatalog.models) { model in
+                    UpscaleModelRow(model: model, store: modelStore)
+                }
+                Text(
+                    "Models run on the Neural Engine. Files are downloaded once and checked against a fixed hash. "
+                        + "Each model keeps its license text beside the files; see THIRD_PARTY_NOTICES.md."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                Text("Models: \(modelStore.totalSizeDescription())")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onReceive(refreshTimer) { _ in cacheSize = SpineAtlasUpscaler.cacheSizeDescription() }
+        .formStyle(.grouped)
+        .padding()
+    }
+}
+
+private struct UpscaleModelRow: View {
+    let model: UpscaleModel
+    @ObservedObject var store: UpscaleModelStore
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.name)
+                Text("\(model.approximateSize) · \(model.license)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if case let .failed(message) = store.state(for: model) {
+                    Text(message).font(.caption).foregroundStyle(.red)
+                }
+            }
+            Spacer()
+            if store.state(for: model) == .working {
+                ProgressView().controlSize(.small)
+            } else if store.isInstalled(model) {
+                Button("Remove") { store.remove(model) }
+            } else {
+                Button("Download") { store.install(model) }
+            }
+        }
+    }
+}
