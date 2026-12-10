@@ -121,6 +121,7 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
         var pointerPosition: CGPoint?
         var pointerIsPressed = false
         var petting = false
+        let talk = LobbyTalkSequencer()
         var isFollowingTouch = false
         var didLogTouchProbe = false
         var onTouchProbe: ((SpineTouchHit) -> Void)?
@@ -208,6 +209,27 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
                             pointerInSkeletonLocal: pointerPosition
                         )
                     }
+                    hitRig = talk.resolve(
+                        .init(
+                            profile: profile,
+                            pointer: pointerPosition,
+                            isPressed: pointerIsPressed,
+                            hitRig: hitRig,
+                            hasRigInProgress: activeRig != nil || selectedRig != nil
+                        ),
+                        play: { clip in
+                            Self.playProfileClip42(clip, profile: profile, controller: controller)
+                            for track in profile.talkTracks(of: clip) {
+                                _ = controller.animationState.addEmptyAnimation(
+                                    trackIndex: Int32(track), mixDuration: 0.2, delay: 0
+                                )
+                            }
+                        },
+                        duration: { name in
+                            controller.skeletonData.animations.first { $0.name == name }
+                                .map { Double($0.duration) } ?? 0
+                        }
+                    )
                     if pointerIsPressed, activeRig == nil, pointerDownAt == nil, let hitRig {
                         selectedRig = hitRig
                         pointerDownAt = Date()
@@ -232,6 +254,7 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
                     }
                 } else {
                     pointerDownAt = nil
+                    talk.pointerLost()
                     if activeRig == nil { selectedRig = nil }
                     profilePointerPosition = nil
                     profileDragStartPosition = nil
@@ -620,6 +643,7 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
         var pointerPosition: CGPoint?
         var pointerIsPressed = false
         var petting = false
+        let talk = LobbyTalkSequencer()
         var isFollowingTouch = false
         var didLogTouchProbe = false
         var onTouchProbe: ((SpineTouchHit) -> Void)?
@@ -721,6 +745,26 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
                             pointerInSkeletonLocal: pointerPosition
                         )
                     }
+                    hitRig = talk.resolve(
+                        .init(
+                            profile: profile,
+                            pointer: pointerPosition,
+                            isPressed: pointerIsPressed,
+                            hitRig: hitRig,
+                            hasRigInProgress: activeRig != nil || selectedRig != nil
+                        ),
+                        play: { clip in
+                            Self.playProfileClip43(clip, profile: profile, controller: controller)
+                            for track in profile.talkTracks(of: clip) {
+                                _ = controller.animationState.addEmptyAnimation(track, 0.2, 0)
+                            }
+                        },
+                        duration: { name in
+                            (0 ..< controller.skeletonData.animations.count)
+                                .compactMap { controller.skeletonData.animations[$0] }
+                                .first { $0.name == name }.map { Double($0.duration) } ?? 0
+                        }
+                    )
                     if pointerIsPressed, activeRig == nil, pointerDownAt == nil, let hitRig {
                         selectedRig = hitRig
                         pointerDownAt = Date()
@@ -745,6 +789,7 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
                     }
                 } else {
                     pointerDownAt = nil
+                    talk.pointerLost()
                     if activeRig == nil { selectedRig = nil }
                     profilePointerPosition = nil
                     profileDragStartPosition = nil
