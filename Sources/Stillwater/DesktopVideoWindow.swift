@@ -34,6 +34,18 @@ final class DesktopWallpaperWindow: NSWindow {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
+    /// Current position and length of the playing item in seconds, once the length is known.
+    var playbackPosition: (time: Double, duration: Double)? {
+        guard let item = player.currentItem else { return nil }
+        let duration = item.duration.seconds
+        guard duration.isFinite, duration > 0 else { return nil }
+        return (min(max(0, player.currentTime().seconds), duration), duration)
+    }
+
+    func seek(to seconds: Double) {
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+    }
+
     func setFit(_ fit: VideoFit) {
         playerView.fit = fit
     }

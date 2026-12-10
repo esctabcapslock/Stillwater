@@ -380,6 +380,21 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
             host.updateColliderOverlays(overlays)
         }
         let idleAnimationName = petInteraction.idleAnimation
+        host.playback = SpinePlaybackAccess(
+            position: { [weak controller] in
+                guard controllerIsInitialized, let controller, controller.drawable != nil,
+                      let entry = controller.animationState.getCurrent(trackIndex: 0)
+                else { return nil }
+                let duration = Double(entry.animationEnd - entry.animationStart)
+                guard duration > 0 else { return nil }
+                let time = Double(entry.trackTime)
+                return (entry.loop ? time.truncatingRemainder(dividingBy: duration) : min(time, duration), duration)
+            },
+            seek: { [weak controller] time in
+                guard controllerIsInitialized, let controller, controller.drawable != nil else { return }
+                controller.animationState.getCurrent(trackIndex: 0)?.trackTime = Float(time)
+            }
+        )
         host.onPointerMove = { (point: CGPoint?, isPressed: Bool) in
             guard controllerIsInitialized else { return }
             if lobbyProfile != nil {
@@ -880,6 +895,21 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
         onRigTargetProbe = { point, detail in
             host.updateRigTargetMarker(at: point, detail: detail)
         }
+        host.playback = SpinePlaybackAccess(
+            position: { [weak controller] in
+                guard controllerIsInitialized, let controller, controller.drawable != nil,
+                      let entry = controller.animationState.getTrack(0)
+                else { return nil }
+                let duration = Double(entry.animationEnd - entry.animationStart)
+                guard duration > 0 else { return nil }
+                let time = Double(entry.trackTime)
+                return (entry.loop ? time.truncatingRemainder(dividingBy: duration) : min(time, duration), duration)
+            },
+            seek: { [weak controller] time in
+                guard controllerIsInitialized, let controller, controller.drawable != nil else { return }
+                controller.animationState.getTrack(0)?.trackTime = Float(time)
+            }
+        )
         host.onPointerMove = { (point: CGPoint?, isPressed: Bool) in
             guard controllerIsInitialized else { return }
             if lobbyProfile != nil {

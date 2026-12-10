@@ -206,6 +206,21 @@ final class DesktopWallpaperManager {
         }
     }
 
+    var playbackPosition: (time: Double, duration: Double)? {
+        for window in windows.values {
+            if let video = window as? DesktopWallpaperWindow { return video.playbackPosition }
+            if let host = window.contentView as? SpineInteractionHostView { return host.playback?.position() }
+        }
+        return nil
+    }
+
+    func seekPlayback(to seconds: Double) {
+        for window in windows.values {
+            (window as? DesktopWallpaperWindow)?.seek(to: seconds)
+            (window.contentView as? SpineInteractionHostView)?.playback?.seek(seconds)
+        }
+    }
+
     func updateVideoFit(_ fit: VideoFit) {
         for window in windows.values {
             (window as? DesktopWallpaperWindow)?.setFit(fit)

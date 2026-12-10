@@ -154,10 +154,11 @@ struct LibraryView: View {
     @ViewBuilder
     private var statusBar: some View {
         let showsUpscale = library.spineUpscaleStatus != .off
-        if showsUpscale || library.spineInteractionEnabled {
+        if showsUpscale || library.spineInteractionEnabled || library.activeWallpaperID != nil {
             HStack(spacing: 16) {
                 SpineUpscaleStatusLabel(status: library.spineUpscaleStatus)
-                Spacer()
+                PlaybackBar(position: { library.playbackPosition }, seek: { library.seekPlayback(to: $0) })
+                    .frame(maxWidth: .infinity)
                 if library.spineInteractionEnabled {
                     Label(
                         library.isSpineDragging ? "Dragging" : "Hold and drag on the desktop",

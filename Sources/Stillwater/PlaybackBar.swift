@@ -1,0 +1,48 @@
+import SwiftUI
+
+/// Shows how far the desktop wallpaper has played and lets the user drag to another point.
+struct PlaybackBar: View {
+    let position: () -> (time: Double, duration: Double)?
+    let seek: (Double) -> Void
+    @State private var isDragging = false
+    @State private var dragTime = 0.0
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+            if let current = position() {
+                HStack(spacing: 8) {
+                    Text(Self.format(isDragging ? dragTime : current.time))
+                        .frame(minWidth: 44, alignment: .trailing)
+                    Slider(
+                        value: Binding(
+                            get: { isDragging ? dragTime : min(current.time, current.duration) },
+                            set: { value in
+                                dragTime = value
+                                isDragging = true
+                                seek(value)
+                            }
+                        ),
+                        in: 0 ... current.duration
+                    ) { editing in
+                        if !editing { isDragging = false }
+                    }
+                    .controlSize(.small)
+                    Text(Self.format(current.duration))
+                        .frame(minWidth: 44, alignment: .leading)
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    static func format(_ seconds: Double) -> String {
+        let total = Int(seconds.rounded())
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let secs = total % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, secs)
+            : String(format: "%d:%02d", minutes, secs)
+    }
+}

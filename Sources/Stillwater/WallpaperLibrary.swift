@@ -784,6 +784,10 @@ final class WallpaperLibrary: ObservableObject {
         }
     }
 
+    var playbackPosition: (time: Double, duration: Double)? { desktopManager.playbackPosition }
+
+    func seekPlayback(to seconds: Double) { desktopManager.seekPlayback(to: seconds) }
+
     func updateVideoFit(for wallpaper: Wallpaper, fit: VideoFit) {
         guard let index = wallpapers.firstIndex(where: { $0.id == wallpaper.id }) else { return }
         wallpapers[index].videoFit = fit

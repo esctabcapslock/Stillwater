@@ -16,6 +16,12 @@ protocol SpineDesktopPointerMarkerUpdating: AnyObject {
     func updateDesktopPointerMarker(at normalizedPosition: CGPoint?)
 }
 
+/// Read and seek access to the current Spine animation, supplied by the runtime adapter.
+struct SpinePlaybackAccess {
+    let position: () -> (time: Double, duration: Double)?
+    let seek: (Double) -> Void
+}
+
 /// A Spine view whose camera rectangle can change, so shrinking can reveal art beyond the original frame.
 @MainActor
 protocol SpineCameraAdjustable: AnyObject {
@@ -45,6 +51,7 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
     private let baseCameraBounds: CGRect?
     private var appliedCamera: CGRect?
     var onPointerMove: ((CGPoint?, Bool) -> Void)?
+    var playback: SpinePlaybackAccess?
 
     init(
         content: NSView,
