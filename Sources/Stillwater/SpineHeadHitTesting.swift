@@ -231,51 +231,76 @@ enum SpineHeadHitTesting {
     static func colliderOverlays(
         profile: LobbyInteractionProfile,
         selectedRigID: Int64?,
-        skeleton: Spine.Skeleton,
+        skeleton _: Spine.Skeleton,
         controller: Spine.SpineController
     ) -> [SpineColliderDebugShape] {
-        profile.hitPriorityRigs.compactMap { rig in
-            guard let bone = skeleton.findBone(boneName: rig.bone) else { return nil }
-            let localCorners = rig.colliderCornersInBoneLocal()
-            let points = localCorners.map { localPoint in
-                let worldPoint = bone.localToWorld(localX: Float(localPoint.x), localY: Float(localPoint.y))
-                return viewPoint(
-                    fromSkeletonPoint: CGPoint(x: CGFloat(worldPoint.x), y: CGFloat(worldPoint.y)),
-                    controller: controller
-                )
+        let rigShapes: [SpineColliderDebugShape] = profile.hitPriorityRigs.compactMap { rig in
+            let points = rig.colliderCornersInSkeletonLocal().map {
+                viewPoint(fromSkeletonPoint: $0, controller: controller)
             }
+            guard points.count == 4 else { return nil }
             return SpineColliderDebugShape(
                 name: rig.gameObject,
                 points: points,
                 isHit: rig.pathID == selectedRigID
             )
         }
+        return rigShapes + bodyTouchOverlays(
+            profile.bodyTouches,
+            destination: profile.hitPriorityRigs.first?.skeletonRootTransformPath ?? [],
+            controller: controller
+        )
     }
 
     static func colliderOverlays(
         profile: LobbyInteractionProfile,
         selectedRigID: Int64?,
-        skeleton: SpineSwift.Skeleton,
+        skeleton _: SpineSwift.Skeleton,
         controller: SpineiOS.SpineController
     ) -> [SpineColliderDebugShape] {
-        profile.hitPriorityRigs.compactMap { rig in
-            guard let bone = skeleton.findBone(rig.bone) else { return nil }
-            let localCorners = rig.colliderCornersInBoneLocal()
-            let points = localCorners.map { localPoint in
-                let worldPoint = bone.appliedPose.localToWorld(
-                    localX: Float(localPoint.x),
-                    localY: Float(localPoint.y)
-                )
-                return viewPoint(
-                    fromSkeletonPoint: CGPoint(x: CGFloat(worldPoint.x), y: CGFloat(worldPoint.y)),
-                    controller: controller
-                )
+        let rigShapes: [SpineColliderDebugShape] = profile.hitPriorityRigs.compactMap { rig in
+            let points = rig.colliderCornersInSkeletonLocal().map {
+                viewPoint(fromSkeletonPoint: $0, controller: controller)
             }
+            guard points.count == 4 else { return nil }
             return SpineColliderDebugShape(
                 name: rig.gameObject,
                 points: points,
                 isHit: rig.pathID == selectedRigID
             )
+        }
+        return rigShapes + bodyTouchOverlays(
+            profile.bodyTouches,
+            destination: profile.hitPriorityRigs.first?.skeletonRootTransformPath ?? [],
+            controller: controller
+        )
+    }
+
+    private static func bodyTouchOverlays(
+        _ bodyTouches: [LobbyInteractionProfile.BodyTouch],
+        destination: [LobbyInteractionProfile.TransformRecord],
+        controller: Spine.SpineController
+    ) -> [SpineColliderDebugShape] {
+        bodyTouches.compactMap { bodyTouch in
+            let points = bodyTouch.colliderCornersInSkeletonLocal(using: destination).map {
+                viewPoint(fromSkeletonPoint: $0, controller: controller)
+            }
+            guard points.count == 4 else { return nil }
+            return SpineColliderDebugShape(name: bodyTouch.gameObject, points: points, isHit: false)
+        }
+    }
+
+    private static func bodyTouchOverlays(
+        _ bodyTouches: [LobbyInteractionProfile.BodyTouch],
+        destination: [LobbyInteractionProfile.TransformRecord],
+        controller: SpineiOS.SpineController
+    ) -> [SpineColliderDebugShape] {
+        bodyTouches.compactMap { bodyTouch in
+            let points = bodyTouch.colliderCornersInSkeletonLocal(using: destination).map {
+                viewPoint(fromSkeletonPoint: $0, controller: controller)
+            }
+            guard points.count == 4 else { return nil }
+            return SpineColliderDebugShape(name: bodyTouch.gameObject, points: points, isHit: false)
         }
     }
 

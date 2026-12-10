@@ -129,14 +129,16 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
         var controllerIsInitialized = false
         let controller = Spine.SpineController(onInitialized: { controller in
             controllerIsInitialized = true
-            controller.animationStateData.defaultMix = 0.25
+            if lobbyProfile == nil { controller.animationStateData.defaultMix = 0.25 }
             guard !controller.skeletonData.animations.isEmpty else { return }
             let selectedAnimation = controller.skeletonData.animations.first { $0.name == requestedAnimation }
                 ?? controller.skeletonData.animations[0]
             let petAnimation = controller.skeletonData.animations.first { $0.name == petInteraction.petAnimation }
                 ?? selectedAnimation
-            controller.animationStateData.setMix(from: selectedAnimation, to: petAnimation, duration: 0.25)
-            controller.animationStateData.setMix(from: petAnimation, to: selectedAnimation, duration: 0.25)
+            if lobbyProfile == nil {
+                controller.animationStateData.setMix(from: selectedAnimation, to: petAnimation, duration: 0.25)
+                controller.animationStateData.setMix(from: petAnimation, to: selectedAnimation, duration: 0.25)
+            }
             if !Self.playDefaultProfileSequence42(
                 profile: lobbyProfile,
                 requestedAnimation: requestedAnimation,
@@ -161,21 +163,16 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
                     }
                     ?? CGPoint(x: rig.origLocalPos.x * 100, y: rig.origLocalPos.y * 100)
                     : CGPoint(x: rig.origLocalPos.x * 100, y: rig.origLocalPos.y * 100)
-                let next: CGPoint
-                if profileDragPressed {
-                    next = local
-                    lastProfileUpdateTime = ProcessInfo.processInfo.systemUptime
-                } else {
-                    let current = CGPoint(x: CGFloat(bone.x), y: CGFloat(bone.y))
-                    let now = ProcessInfo.processInfo.systemUptime
-                    let delta = min(0.1, max(0, now - lastProfileUpdateTime))
-                    lastProfileUpdateTime = now
-                    let fraction = min(1, max(0, rig.followReleaseSpeed01 * delta * 60))
-                    next = CGPoint(
-                        x: current.x + (local.x - current.x) * fraction,
-                        y: current.y + (local.y - current.y) * fraction
-                    )
-                }
+                let current = CGPoint(x: CGFloat(bone.x), y: CGFloat(bone.y))
+                let now = ProcessInfo.processInfo.systemUptime
+                let delta = min(0.1, max(0, now - lastProfileUpdateTime))
+                lastProfileUpdateTime = now
+                let followSpeed = profileDragPressed ? rig.followDragSpeed01 : rig.followReleaseSpeed01
+                let fraction = min(1, max(0, followSpeed * delta * 60))
+                let next = CGPoint(
+                    x: current.x + (local.x - current.x) * fraction,
+                    y: current.y + (local.y - current.y) * fraction
+                )
                 bone.x = Float(next.x)
                 bone.y = Float(next.y)
                 if !profileDragPressed, hypot(next.x - local.x, next.y - local.y) < 0.01 {
@@ -190,13 +187,8 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
                 var hitRig: LobbyInteractionProfile.DragRig?
                 if let pointerPosition {
                     hitRig = profile.hitPriorityRigs.first { candidate in
-                        guard let bone = controller.skeleton.findBone(boneName: candidate.bone) else { return false }
-                        let point = bone.worldToLocal(
-                            worldX: Float(pointerPosition.x),
-                            worldY: Float(pointerPosition.y)
-                        )
-                        return candidate.containsCollider(
-                            pointerInBoneLocal: CGPoint(x: CGFloat(point.x), y: CGFloat(point.y))
+                        candidate.containsCollider(
+                            pointerInSkeletonLocal: pointerPosition
                         )
                     }
                     if pointerIsPressed, activeRig == nil, pointerDownAt == nil, let hitRig {
@@ -285,15 +277,27 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
                       let pet = controller.skeletonData.animations.first(where: { $0.name == petAnimation })
                 else { return }
                 NSLog("Spine pet started: %@", petAnimation)
+                let currentEntry = controller.animationState.getCurrent(trackIndex: 0)
+                let outgoingClip = currentEntry.flatMap { current in
+                    lobbyProfile?.clips.values.first(where: { $0.clipName == current.animation.name })
+                }
+                let incomingClip = lobbyProfile?.clips.values.first(where: { $0.clipName == petAnimation })
                 let petEntry = controller.animationState.setAnimation(trackIndex: 0, animation: pet, loop: true)
-                petEntry.mixDuration = 0.25
+                if let incomingClip, let mixDuration = incomingClip.transitionMixDuration(from: outgoingClip) {
+                    petEntry.mixDuration = mixDuration
+                } else if lobbyProfile == nil {
+                    petEntry.mixDuration = 0.25
+                }
             }
         })
         let bounds = SpineViewport(
             size: viewportSize
         )
         let skeletonBounds = drawable.skeleton.bounds
-        let cameraBounds = bounds.centeredBounds(
+        let cameraBounds = lobbyProfile?.sceneCameraBounds(
+            viewportSize: viewportSize,
+            backingScale: NSScreen.main?.backingScaleFactor ?? 1
+        ) ?? bounds.centeredBounds(
             minX: CGFloat(skeletonBounds.x),
             minY: CGFloat(skeletonBounds.y),
             width: CGFloat(skeletonBounds.width),
@@ -435,21 +439,35 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
     ) {
         let animations = controller.skeletonData.animations
         guard let animation = animations.first(where: { $0.name == clip.clipName }) else { return }
-        _ = controller.animationState.setAnimation(
+        let currentEntry = controller.animationState.getCurrent(trackIndex: Int32(clip.track))
+        let outgoingClip = currentEntry.flatMap { current in
+            profile.clips.values.first(where: { $0.clipName == current.animation.name })
+        }
+        let entry = controller.animationState.setAnimation(
             trackIndex: Int32(clip.track),
             animation: animation,
             loop: clip.loop != 0
         )
+        if let mixDuration = clip.transitionMixDuration(from: outgoingClip) {
+            entry.mixDuration = mixDuration
+        }
         for syncedName in clip.syncPlayClipObjects {
             let name = syncedName.split(separator: "-").last.map(String.init) ?? syncedName
             guard let synced = profile.clips.values.first(where: { $0.clipName == name }),
                   let syncedAnimation = controller.skeletonData.animations.first(where: { $0.name == synced.clipName })
             else { continue }
-            _ = controller.animationState.setAnimation(
+            let currentSyncedEntry = controller.animationState.getCurrent(trackIndex: Int32(synced.track))
+            let outgoingSyncedClip = currentSyncedEntry.flatMap { current in
+                profile.clips.values.first(where: { $0.clipName == current.animation.name })
+            }
+            let syncedEntry = controller.animationState.setAnimation(
                 trackIndex: Int32(synced.track),
                 animation: syncedAnimation,
                 loop: synced.loop != 0
             )
+            if let mixDuration = synced.transitionMixDuration(from: outgoingSyncedClip) {
+                syncedEntry.mixDuration = mixDuration
+            }
         }
     }
 
@@ -465,17 +483,23 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
         else {
             return false
         }
-        _ = controller.animationState.setAnimation(
+        let introEntry = controller.animationState.setAnimation(
             trackIndex: Int32(sequence.intro.track),
             animation: intro,
             loop: false
         )
-        _ = controller.animationState.addAnimation(
+        if let mixDuration = sequence.intro.transitionMixDuration(from: nil) {
+            introEntry.mixDuration = mixDuration
+        }
+        let idleEntry = controller.animationState.addAnimation(
             trackIndex: Int32(sequence.idle.track),
             animation: idle,
             loop: true,
             delay: 0
         )
+        if let mixDuration = sequence.idle.transitionMixDuration(from: sequence.intro) {
+            idleEntry.mixDuration = mixDuration
+        }
         return true
     }
 }
@@ -538,14 +562,14 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
         var controllerIsInitialized = false
         let controller = SpineiOS.SpineController(onInitialized: { controller in
             controllerIsInitialized = true
-            controller.animationStateData.defaultMix = 0.25
+            if lobbyProfile == nil { controller.animationStateData.defaultMix = 0.25 }
             guard controller.skeletonData.animations.count > 0,
                   let selectedAnimation = (0 ..< controller.skeletonData.animations.count)
                       .compactMap({ controller.skeletonData.animations[$0] })
                       .first(where: { $0.name == requestedAnimation })
                       ?? controller.skeletonData.animations[0]
             else { return }
-            if let petName = petInteraction.petAnimation {
+            if lobbyProfile == nil, let petName = petInteraction.petAnimation {
                 controller.animationStateData.setMix(selectedAnimation.name, petName, 0.25)
                 controller.animationStateData.setMix(petName, selectedAnimation.name, 0.25)
             }
@@ -596,18 +620,13 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
                 } else {
                     target = CGPoint(x: rig.origLocalPos.x * 100, y: rig.origLocalPos.y * 100)
                 }
-                if profileDragPressed {
-                    bone.pose.x = Float(target.x)
-                    bone.pose.y = Float(target.y)
-                    lastProfileUpdateTime = ProcessInfo.processInfo.systemUptime
-                } else {
-                    let now = ProcessInfo.processInfo.systemUptime
-                    let delta = min(0.1, max(0, now - lastProfileUpdateTime))
-                    lastProfileUpdateTime = now
-                    let fraction = Float(min(1, max(0, rig.followReleaseSpeed01 * delta * 60)))
-                    bone.pose.x += (Float(target.x) - bone.pose.x) * fraction
-                    bone.pose.y += (Float(target.y) - bone.pose.y) * fraction
-                }
+                let now = ProcessInfo.processInfo.systemUptime
+                let delta = min(0.1, max(0, now - lastProfileUpdateTime))
+                lastProfileUpdateTime = now
+                let followSpeed = profileDragPressed ? rig.followDragSpeed01 : rig.followReleaseSpeed01
+                let fraction = Float(min(1, max(0, followSpeed * delta * 60)))
+                bone.pose.x += (Float(target.x) - bone.pose.x) * fraction
+                bone.pose.y += (Float(target.y) - bone.pose.y) * fraction
                 if !profileDragPressed, hypot(Double(bone.pose.x) - target.x, Double(bone.pose.y) - target.y) < 0.01 {
                     activeRig = nil
                     selectedRig = nil
@@ -620,13 +639,8 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
                 var hitRig: LobbyInteractionProfile.DragRig?
                 if let pointerPosition {
                     hitRig = profile.hitPriorityRigs.first { candidate in
-                        guard let bone = controller.skeleton.findBone(candidate.bone) else { return false }
-                        let point = bone.appliedPose.worldToLocal(
-                            worldX: Float(pointerPosition.x),
-                            worldY: Float(pointerPosition.y)
-                        )
-                        return candidate.containsCollider(
-                            pointerInBoneLocal: CGPoint(x: CGFloat(point.x), y: CGFloat(point.y))
+                        candidate.containsCollider(
+                            pointerInSkeletonLocal: pointerPosition
                         )
                     }
                     if pointerIsPressed, activeRig == nil, pointerDownAt == nil, let hitRig {
@@ -719,15 +733,27 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
                 petting = true
                 guard let petAnimation = petInteraction.petAnimation else { return }
                 NSLog("Spine pet started: %@", petAnimation)
+                let currentEntry = controller.animationState.getTrack(0)
+                let outgoingClip = currentEntry.flatMap { current in
+                    lobbyProfile?.clips.values.first(where: { $0.clipName == current.animation.name })
+                }
+                let incomingClip = lobbyProfile?.clips.values.first(where: { $0.clipName == petAnimation })
                 let petEntry = controller.animationState.setAnimation(0, petAnimation, true)
-                petEntry.setMixDuration = 0.25
+                if let incomingClip, let mixDuration = incomingClip.transitionMixDuration(from: outgoingClip) {
+                    petEntry.setMixDuration = mixDuration
+                } else if lobbyProfile == nil {
+                    petEntry.setMixDuration = 0.25
+                }
             }
         })
         let bounds = SpineViewport(
             size: viewportSize
         )
         let skeletonBounds = drawable.skeleton.bounds
-        let cameraBounds = bounds.centeredBounds(
+        let cameraBounds = lobbyProfile?.sceneCameraBounds(
+            viewportSize: viewportSize,
+            backingScale: NSScreen.main?.backingScaleFactor ?? 1
+        ) ?? bounds.centeredBounds(
             minX: CGFloat(skeletonBounds.x),
             minY: CGFloat(skeletonBounds.y),
             width: CGFloat(skeletonBounds.width),
@@ -817,11 +843,25 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
         profile: LobbyInteractionProfile,
         controller: SpineiOS.SpineController
     ) {
-        _ = controller.animationState.setAnimation(clip.track, clip.clipName, clip.loop != 0)
+        let currentEntry = controller.animationState.getTrack(clip.track)
+        let outgoingClip = currentEntry.flatMap { current in
+            profile.clips.values.first(where: { $0.clipName == current.animation.name })
+        }
+        let entry = controller.animationState.setAnimation(clip.track, clip.clipName, clip.loop != 0)
+        if let mixDuration = clip.transitionMixDuration(from: outgoingClip) {
+            entry.setMixDuration = mixDuration
+        }
         for syncedName in clip.syncPlayClipObjects {
             let name = syncedName.split(separator: "-").last.map(String.init) ?? syncedName
             guard let synced = profile.clips.values.first(where: { $0.clipName == name }) else { continue }
-            _ = controller.animationState.setAnimation(synced.track, synced.clipName, synced.loop != 0)
+            let currentSyncedEntry = controller.animationState.getTrack(synced.track)
+            let outgoingSyncedClip = currentSyncedEntry.flatMap { current in
+                profile.clips.values.first(where: { $0.clipName == current.animation.name })
+            }
+            let syncedEntry = controller.animationState.setAnimation(synced.track, synced.clipName, synced.loop != 0)
+            if let mixDuration = synced.transitionMixDuration(from: outgoingSyncedClip) {
+                syncedEntry.setMixDuration = mixDuration
+            }
         }
     }
 
@@ -832,8 +872,14 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
     ) -> Bool {
         guard let sequence = profile?.defaultAnimationSequence,
               requestedAnimation == sequence.intro.clipName else { return false }
-        _ = controller.animationState.setAnimation(sequence.intro.track, sequence.intro.clipName, false)
-        _ = controller.animationState.addAnimation(sequence.idle.track, sequence.idle.clipName, true, 0)
+        let introEntry = controller.animationState.setAnimation(sequence.intro.track, sequence.intro.clipName, false)
+        if let mixDuration = sequence.intro.transitionMixDuration(from: nil) {
+            introEntry.setMixDuration = mixDuration
+        }
+        let idleEntry = controller.animationState.addAnimation(sequence.idle.track, sequence.idle.clipName, true, 0)
+        if let mixDuration = sequence.idle.transitionMixDuration(from: sequence.intro) {
+            idleEntry.setMixDuration = mixDuration
+        }
         return true
     }
 }

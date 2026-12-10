@@ -2,9 +2,11 @@ import Foundation
 
 // swiftlint:disable nesting
 // swiftlint:disable:next type_body_length
-struct LobbyInteractionProfile: Decodable {
+struct LobbyInteractionProfile {
     let dragRigs: [DragRig]
     let clips: [String: LobbyClip]
+    let sceneLayout: SceneLayout?
+    var bodyTouches: [BodyTouch] = []
 
     // swiftlint:disable identifier_name
     struct Vector: Decodable {
@@ -21,12 +23,14 @@ struct LobbyInteractionProfile: Decodable {
     }
 
     struct TransformRecord: Decodable {
+        var name: String
         var pathID: Int64
         var localPosition: Vector
         var localRotation: Rotation
         var localScale: Vector
 
         enum CodingKeys: String, CodingKey {
+            case name
             case pathID = "path_id"
             case localPosition
             case localRotation
@@ -34,9 +38,82 @@ struct LobbyInteractionProfile: Decodable {
         }
     }
 
+    struct SceneLayout {
+        var skeletonRootName: String
+        var mostWideScale: Double
+        var mostNarrowScale: Double
+
+        func aspectScale(for aspect: CGFloat) -> CGFloat {
+            let standardAspect = 2.0555556
+            let narrowAspect = 1.3333334
+            let wideAspect = 2.1666667
+            let amount: Double
+            let scaleRange: Double
+            if aspect >= standardAspect {
+                amount = min(1, max(0, (Double(aspect) - standardAspect) / (wideAspect - standardAspect)))
+                scaleRange = mostWideScale - 1
+            } else {
+                amount = min(1, max(0, (standardAspect - Double(aspect)) / (standardAspect - narrowAspect)))
+                scaleRange = mostNarrowScale - 1
+            }
+            return CGFloat(1 + amount * scaleRange)
+        }
+    }
+
+    private struct LobbyBackground: Decodable {
+        var skeletonRoot: SkeletonRoot
+        var uiManualScaleByAspect: AspectScale
+    }
+
+    private struct SkeletonRoot: Decodable {
+        var gameObject: String
+    }
+
+    private struct AspectScale: Decodable {
+        var mostWideScale: Double
+        var mostNarrowScale: Double
+    }
+
     struct ColliderDetail: Decodable {
         var enabled: Bool
         var isTrigger: Bool
+    }
+
+    struct BodyTouch: Decodable {
+        var gameObject: String
+        var gameObjectActive: Bool
+        var boxCollider: Vector
+        var boxColliderCenter: Vector
+        var boxColliderDetail: ColliderDetail
+        var uiWidget: UIWidget
+        var transformChain: [TransformRecord]
+
+        func colliderCornersInSkeletonLocal(
+            using destination: [TransformRecord]
+        ) -> [CGPoint] {
+            guard gameObjectActive, boxColliderDetail.enabled, uiWidget.enabled == 1 else { return [] }
+            let halfWidth = boxCollider.x / 2
+            let halfHeight = boxCollider.y / 2
+            let center = CGPoint(x: boxColliderCenter.x, y: boxColliderCenter.y)
+            let corners = [
+                CGPoint(x: center.x - halfWidth, y: center.y - halfHeight),
+                CGPoint(x: center.x + halfWidth, y: center.y - halfHeight),
+                CGPoint(x: center.x + halfWidth, y: center.y + halfHeight),
+                CGPoint(x: center.x - halfWidth, y: center.y + halfHeight)
+            ]
+            let converted = corners.compactMap { point in
+                TransformPath.convertColliderPoint(
+                    point,
+                    from: transformChain,
+                    to: destination
+                )
+            }
+            guard converted.count == 4 else { return [] }
+            let rootScale = TransformPath.skeletonRootScale(in: destination)
+            return converted.map {
+                CGPoint(x: $0.x * rootScale.x, y: -$0.y * rootScale.y)
+            }
+        }
     }
 
     struct UIWidget: Decodable {
@@ -119,19 +196,14 @@ struct LobbyInteractionProfile: Decodable {
 
         var colliderScaleFactor: Double {
             guard let gameObjectChain, let boneChain else { return 1 }
-            let transformScale = TransformPath.colliderToBoneScale(
+            return TransformPath.colliderToBoneScale(
                 from: gameObjectChain,
                 to: boneChain
             ) ?? 1
-            return transformScale * interactionAreaScale
         }
 
-        private var interactionAreaScale: Double {
-            bone == "Touch_Eye" ? 0.10 : 1
-        }
-
-        func containsCollider(pointerInBoneLocal point: CGPoint) -> Bool {
-            let corners = colliderCornersInBoneLocal()
+        func containsCollider(pointerInSkeletonLocal point: CGPoint) -> Bool {
+            let corners = colliderCornersInSkeletonLocal()
             guard corners.count == 4 else { return false }
             return Self.contains(point, in: corners)
         }
@@ -154,22 +226,38 @@ struct LobbyInteractionProfile: Decodable {
                 TransformPath.convertColliderPoint($0, from: gameObjectChain, to: boneChain)
             }
             guard converted.count == 4 else { return [] }
-            let center = CGPoint(
-                x: converted.map(\.x).reduce(0, +) / CGFloat(converted.count),
-                y: converted.map(\.y).reduce(0, +) / CGFloat(converted.count)
-            )
-            // Spine's renderer uses the skeleton's native scale, not Unity's outer root scale.
-            let rootScale = TransformPath.skeletonRootScale(
-                from: gameObjectChain,
-                to: boneChain
-            ) ?? 1
-            let areaScale = rootScale * interactionAreaScale
-            return converted.map {
-                CGPoint(
-                    x: center.x + ($0.x - center.x) * areaScale,
-                    y: center.y + ($0.y - center.y) * areaScale
-                )
+            // Preserve the full collider after applying the exported transform hierarchy.
+            return converted
+        }
+
+        func colliderCornersInSkeletonLocal() -> [CGPoint] {
+            guard hasExactColliderTransform,
+                  let boxColliderCenter,
+                  let gameObjectChain,
+                  let destination = skeletonRootTransformPath else { return [] }
+            let halfWidth = boxCollider.x / 2
+            let halfHeight = boxCollider.y / 2
+            let corners = [
+                CGPoint(x: boxColliderCenter.x - halfWidth, y: boxColliderCenter.y - halfHeight),
+                CGPoint(x: boxColliderCenter.x + halfWidth, y: boxColliderCenter.y - halfHeight),
+                CGPoint(x: boxColliderCenter.x + halfWidth, y: boxColliderCenter.y + halfHeight),
+                CGPoint(x: boxColliderCenter.x - halfWidth, y: boxColliderCenter.y + halfHeight)
+            ]
+            let converted = corners.compactMap {
+                TransformPath.convertColliderPoint($0, from: gameObjectChain, to: destination)
             }
+            guard converted.count == 4 else { return [] }
+            let rootScale = TransformPath.skeletonRootScale(in: destination)
+            return converted.map {
+                CGPoint(x: $0.x * rootScale.x, y: -$0.y * rootScale.y)
+            }
+        }
+
+        var skeletonRootTransformPath: [TransformRecord]? {
+            guard let boneChain,
+                  let rootIndex = boneChain.firstIndex(where: { $0.name.hasSuffix("_home") })
+            else { return nil }
+            return Array(boneChain[rootIndex...])
         }
 
         private static func contains(_ point: CGPoint, in polygon: [CGPoint]) -> Bool {
@@ -195,6 +283,11 @@ struct LobbyInteractionProfile: Decodable {
         var track: Int
         var loop: Int
         var isTrackMainIdle: Bool
+        var useDefaultIntroMix: Bool
+        var introMix: Double
+        var useDefaultOutroMix: Bool
+        var outroMix: Double
+        var outroStartOffset: Double
         var nextClipObject: String?
         var finishMode: String?
         var syncPlayClipObjects: [String] = []
@@ -205,6 +298,11 @@ struct LobbyInteractionProfile: Decodable {
             case track = "Track"
             case loop = "Loop"
             case isTrackMainIdle = "IsTrackMainIdle"
+            case useDefaultIntroMix = "UseDefaultIntroMix"
+            case introMix = "IntroMix"
+            case useDefaultOutroMix = "UseDefaultOutroMix"
+            case outroMix = "OutroMix"
+            case outroStartOffset = "OutroStartOffset"
             case nextClipObject = "NextClipObject"
             case finishMode = "FinishMode"
             case syncPlayClipObjects = "SyncPlayClipObjects"
@@ -217,6 +315,11 @@ struct LobbyInteractionProfile: Decodable {
             track = try container.decode(Int.self, forKey: .track)
             loop = try container.decode(Int.self, forKey: .loop)
             isTrackMainIdle = try (container.decodeIfPresent(Int.self, forKey: .isTrackMainIdle) ?? 0) != 0
+            useDefaultIntroMix = try (container.decodeIfPresent(Int.self, forKey: .useDefaultIntroMix) ?? 1) != 0
+            introMix = try container.decodeIfPresent(Double.self, forKey: .introMix) ?? 0
+            useDefaultOutroMix = try (container.decodeIfPresent(Int.self, forKey: .useDefaultOutroMix) ?? 1) != 0
+            outroMix = try container.decodeIfPresent(Double.self, forKey: .outroMix) ?? 0
+            outroStartOffset = try container.decodeIfPresent(Double.self, forKey: .outroStartOffset) ?? 0
             nextClipObject = try container.decodeIfPresent(String.self, forKey: .nextClipObject)
             if let mode = try container.decodeIfPresent(NamedValue.self, forKey: .finishMode) {
                 finishMode = mode.name
@@ -224,6 +327,12 @@ struct LobbyInteractionProfile: Decodable {
                 finishMode = nil
             }
             syncPlayClipObjects = try container.decodeIfPresent([String].self, forKey: .syncPlayClipObjects) ?? []
+        }
+
+        func transitionMixDuration(from outgoing: LobbyClip?) -> Float? {
+            if !useDefaultIntroMix { return Float(introMix) }
+            if let outgoing, !outgoing.useDefaultOutroMix { return Float(outgoing.outroMix) }
+            return nil
         }
     }
 
@@ -267,16 +376,57 @@ struct LobbyInteractionProfile: Decodable {
         let decoder = JSONDecoder()
         var rigs: [DragRig] = []
         var clips: [String: LobbyClip] = [:]
+        var sceneLayout: SceneLayout?
+        var bodyTouches: [BodyTouch] = []
         for file in files where file.pathExtension.lowercased() == "json" {
             let data = try Data(contentsOf: file)
             if let records = try? decoder.decode([DragRig].self, from: data) {
                 rigs += records.filter { $0.enabled != 0 }
+            } else if let records = try? decoder.decode([BodyTouch].self, from: data) {
+                bodyTouches += records
             } else if let records = try? decoder.decode([LobbyClip].self, from: data) {
                 for clip in records { clips["\(clip.pathID)"] = clip }
+            } else if let records = try? decoder.decode([LobbyBackground].self, from: data),
+                      let background = records.first
+            {
+                sceneLayout = SceneLayout(
+                    skeletonRootName: background.skeletonRoot.gameObject,
+                    mostWideScale: background.uiManualScaleByAspect.mostWideScale,
+                    mostNarrowScale: background.uiManualScaleByAspect.mostNarrowScale
+                )
             }
         }
         guard !rigs.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
-        return LobbyInteractionProfile(dragRigs: rigs, clips: clips)
+        return LobbyInteractionProfile(
+            dragRigs: rigs,
+            clips: clips,
+            sceneLayout: sceneLayout,
+            bodyTouches: bodyTouches
+        )
+    }
+
+    func sceneCameraBounds(viewportSize: CGSize, backingScale: CGFloat) -> CGRect? {
+        guard let sceneLayout,
+              let transform = dragRigs.lazy.compactMap(\.gameObjectChain).flatMap({ $0 })
+                  .first(where: { $0.name == sceneLayout.skeletonRootName })
+        else { return nil }
+
+        let aspect = max(0.01, viewportSize.width / max(1, viewportSize.height))
+        let aspectScale = sceneLayout.aspectScale(for: aspect)
+        let screenHeightPixels = viewportSize.height * max(1, backingScale)
+        let activeHeightPixels = min(1440, max(720, screenHeightPixels))
+        let cameraHeight = activeHeightPixels / aspectScale
+        let cameraWidth = cameraHeight * aspect
+        let center = CGPoint(
+            x: CGFloat(-transform.localPosition.x),
+            y: CGFloat(-transform.localPosition.y)
+        )
+        return CGRect(
+            x: center.x - cameraWidth / 2,
+            y: center.y - cameraHeight / 2,
+            width: cameraWidth,
+            height: cameraHeight
+        )
     }
 
     func clip(for reference: Reference) -> LobbyClip? { clips["\(reference.mPathID)"] }
@@ -348,6 +498,13 @@ struct LobbyInteractionProfile: Decodable {
 }
 
 private enum TransformPath {
+    static func skeletonRootScale(
+        in destination: [LobbyInteractionProfile.TransformRecord]
+    ) -> CGPoint {
+        guard let root = destination.first else { return CGPoint(x: 1, y: 1) }
+        return CGPoint(x: root.localScale.x, y: root.localScale.y)
+    }
+
     static func convertColliderPoint(
         _ point: CGPoint,
         from source: [LobbyInteractionProfile.TransformRecord],
@@ -363,8 +520,7 @@ private enum TransformPath {
         for transform in source.prefix(sourceExclusive) {
             result = transform.applying(to: result)
         }
-        // Convert from the shared scene root through the complete Spine bone path.
-        // The asset root scale is part of this conversion and must be inverted once.
+        // Convert from the shared scene root through the destination transform path.
         for transform in destination.prefix(destinationExclusive).reversed() {
             guard let converted = transform.inverting(result) else { return nil }
             result = converted
