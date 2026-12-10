@@ -230,9 +230,11 @@ final class DesktopWallpaperManager {
         do {
             let adapter = try SpineRuntimeRegistry.adapter(for: skeletonURL)
             runtimeVersion = adapter.runtimeVersion
+            // Only the desktop window uses upscaled pages; previews and thumbnails stay small and cheap.
+            let displayAtlasURL = await SpineAtlasUpscaler.resolvedAtlasURL(atlasURL)
             for screen in NSScreen.screens {
                 let runtimeView = try await adapter.makeView(
-                    atlasURL: atlasURL,
+                    atlasURL: displayAtlasURL,
                     skeletonURL: skeletonURL,
                     placement: placement,
                     viewportSize: screen.frame.size,
