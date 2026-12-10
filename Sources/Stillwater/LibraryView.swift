@@ -249,6 +249,7 @@ private struct WallpaperTile: View {
 
     @State private var showAdjustments = false
     @State private var isHovering = false
+    @State private var confirmsRemoval = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -293,7 +294,16 @@ private struct WallpaperTile: View {
                 }
             }
             Divider()
-            Button("Remove from Library", role: .destructive, action: remove)
+            Button("Remove from Library", role: .destructive) { confirmsRemoval = true }
+        }
+        .confirmationDialog(
+            "Remove \u{201C}\(wallpaper.title)\u{201D} from the library?",
+            isPresented: $confirmsRemoval,
+            titleVisibility: .visible
+        ) {
+            Button("Remove", role: .destructive, action: remove)
+        } message: {
+            Text("The original files are not deleted.")
         }
         .onHover { isHovering = $0 }
         .onAppear {
@@ -353,6 +363,12 @@ private struct WallpaperTile: View {
                     .font(.system(size: 18))
                     .padding(8)
                     .help("Currently on your desktop")
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if isHovering {
+                TileMoreMenu(isActive: isActive, apply: apply) { confirmsRemoval = true }
+                    .transition(.opacity)
             }
         }
         .shadow(color: .black.opacity(isHovering ? 0.22 : 0.1), radius: isHovering ? 10 : 4, y: 2)
