@@ -1,40 +1,6 @@
 import AVFoundation
 import SwiftUI
 
-private enum LibraryFilter: Hashable {
-    case all
-    case onDesktop
-    case spine
-    case video
-
-    var title: String {
-        switch self {
-        case .all: "All Wallpapers"
-        case .onDesktop: "On Desktop"
-        case .spine: "Spine"
-        case .video: "Videos"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .all: "square.grid.2x2"
-        case .onDesktop: "menubar.dock.rectangle"
-        case .spine: "figure.arms.open"
-        case .video: "film"
-        }
-    }
-
-    func includes(_ wallpaper: Wallpaper, activeID: UUID?) -> Bool {
-        switch self {
-        case .all: true
-        case .onDesktop: wallpaper.id == activeID
-        case .spine: wallpaper.kind.isSpine
-        case .video: wallpaper.kind == .video
-        }
-    }
-}
-
 struct LibraryView: View {
     @ObservedObject var library: WallpaperLibrary
     @State private var filter = LibraryFilter.all
@@ -299,13 +265,13 @@ private struct WallpaperTile: View {
                 Spacer(minLength: 0)
                 if kind.isSpine || kind == .video {
                     Button {
-                        showAdjustments = true
+                        withAnimation(.easeInOut(duration: 0.2)) { showAdjustments.toggle() }
                     } label: {
                         Image(systemName: "slider.horizontal.3")
+                            .foregroundStyle(showAdjustments ? Color.accentColor : Color.secondary)
                     }
                     .buttonStyle(.borderless)
                     .help(kind == .video ? "Sound and subtitles" : "Animation, scale, and position")
-                    .popover(isPresented: $showAdjustments, arrowEdge: .top) { adjustments }
                 }
                 Button(isActive ? "Applied" : "Apply", action: apply)
                     .buttonStyle(.bordered)
@@ -313,11 +279,17 @@ private struct WallpaperTile: View {
                     .disabled(isActive)
             }
             .padding(.horizontal, 2)
+            if showAdjustments {
+                adjustments
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
         .contextMenu {
             Button("Apply", action: apply).disabled(isActive)
             if kind.isSpine || kind == .video {
-                Button("Adjust…") { showAdjustments = true }
+                Button(showAdjustments ? "Hide Adjustments" : "Adjust…") {
+                    withAnimation(.easeInOut(duration: 0.2)) { showAdjustments.toggle() }
+                }
             }
             Divider()
             Button("Remove from Library", role: .destructive, action: remove)
@@ -401,8 +373,12 @@ private struct WallpaperTile: View {
                 spineAdjustments
             }
         }
-        .padding(16)
-        .frame(width: 300)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
     }
 
     @ViewBuilder

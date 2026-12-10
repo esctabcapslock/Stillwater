@@ -229,45 +229,32 @@ final class DesktopWallpaperManager {
         lobbyProfile: LobbyInteractionProfile?,
         requestID: UUID
     ) async {
-        var createdWindows: [NSScreen: DesktopSpineWindow] = [:]
         var runtimeVersion: String?
         do {
             let adapter = try SpineRuntimeRegistry.adapter(for: skeletonURL)
             runtimeVersion = adapter.runtimeVersion
+            let request = SpineWindowRequest(
+                adapter: adapter,
+                skeletonURL: skeletonURL,
+                placement: placement,
+                animation: animation,
+                lobbyProfile: lobbyProfile,
+                requestID: requestID
+            )
+            if SpineRenderingSettings.upscaleMode != .off {
+                // Show the original pages right away; they are swapped for upscaled ones when ready.
+                guard let original = try await makeSpineWindows(request, atlasURL: atlasURL) else { return }
+                installSpineWindows(original)
+            }
             // Only the desktop window uses upscaled pages; previews and thumbnails stay small and cheap.
             let (atlasResolution, upscaleMode) = await resolveDisplayAtlas(atlasURL)
             if atlasResolution.wasCancelled { return }
-            for screen in NSScreen.screens {
-                let runtimeView = try await adapter.makeView(
-                    atlasURL: atlasResolution.url,
-                    skeletonURL: skeletonURL,
-                    placement: placement,
-                    viewportSize: screen.frame.size,
-                    animation: animation,
-                    showsPointerMarker: spineDebugMode,
-                    debugOverlayEnabled: spineDebugMode,
-                    lobbyProfile: lobbyProfile
-                )
-                guard pendingSpineLoadID == requestID else {
-                    createdWindows.values.forEach { $0.close() }
-                    return
-                }
-                let window = DesktopSpineWindow(screen: screen, content: runtimeView.view)
-                window.ignoresMouseEvents = true
-                createdWindows[screen] = window
-            }
-            guard pendingSpineLoadID == requestID else {
-                createdWindows.values.forEach { $0.close() }
-                return
-            }
-            windows.values.forEach { $0.close() }
-            windows = createdWindows
+            guard let created = try await makeSpineWindows(request, atlasURL: atlasResolution.url) else { return }
+            installSpineWindows(created)
             pendingSpineLoadID = nil
             finishUpscale(atlasResolution, mode: upscaleMode)
-            createdWindows.values.forEach { $0.orderFrontRegardless() }
         } catch {
             guard pendingSpineLoadID == requestID else { return }
-            createdWindows.values.forEach { $0.close() }
             pendingSpineLoadID = nil
             onUpscaleStatus?(.off)
             onPlaybackError?(
@@ -410,5 +397,55 @@ private final class LockedValue: @unchecked Sendable {
         let old = value
         value = newValue
         return old
+    }
+}
+
+extension DesktopWallpaperManager {
+    struct SpineWindowRequest {
+        let adapter: SpineRuntimeAdapter
+        let skeletonURL: URL
+        let placement: SpinePlacement
+        let animation: String
+        let lobbyProfile: LobbyInteractionProfile?
+        let requestID: UUID
+    }
+
+    /// Builds one window per screen, or returns nil when a newer request has superseded this one.
+    private func makeSpineWindows(
+        _ request: SpineWindowRequest,
+        atlasURL: URL
+    ) async throws -> [NSScreen: DesktopSpineWindow]? {
+        var created: [NSScreen: DesktopSpineWindow] = [:]
+        for screen in NSScreen.screens {
+            let runtimeView = try await request.adapter.makeView(
+                atlasURL: atlasURL,
+                skeletonURL: request.skeletonURL,
+                placement: request.placement,
+                viewportSize: screen.frame.size,
+                animation: request.animation,
+                showsPointerMarker: spineDebugMode,
+                debugOverlayEnabled: spineDebugMode,
+                lobbyProfile: request.lobbyProfile
+            )
+            guard pendingSpineLoadID == request.requestID else {
+                created.values.forEach { $0.close() }
+                return nil
+            }
+            let window = DesktopSpineWindow(screen: screen, content: runtimeView.view)
+            window.ignoresMouseEvents = true
+            created[screen] = window
+        }
+        guard pendingSpineLoadID == request.requestID else {
+            created.values.forEach { $0.close() }
+            return nil
+        }
+        return created
+    }
+
+    private func installSpineWindows(_ created: [NSScreen: DesktopSpineWindow]) {
+        let previous = windows
+        windows = created
+        created.values.forEach { $0.orderFrontRegardless() }
+        previous.values.forEach { $0.close() }
     }
 }
