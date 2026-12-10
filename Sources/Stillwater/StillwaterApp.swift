@@ -11,7 +11,7 @@ struct StillwaterApp: App {
     var body: some Scene {
         WindowGroup {
             LibraryView(library: library)
-                .frame(minWidth: 780, minHeight: 440)
+                .frame(minWidth: 820, minHeight: 480)
                 .onAppear {
                     NSApplication.shared.activate(ignoringOtherApps: true)
                     library.startIfNeeded()

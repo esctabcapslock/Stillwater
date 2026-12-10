@@ -1,30 +1,65 @@
 import AVFoundation
 import SwiftUI
 
+private enum LibraryFilter: Hashable {
+    case all
+    case onDesktop
+    case spine
+    case video
+
+    var title: String {
+        switch self {
+        case .all: "All Wallpapers"
+        case .onDesktop: "On Desktop"
+        case .spine: "Spine"
+        case .video: "Videos"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .all: "square.grid.2x2"
+        case .onDesktop: "menubar.dock.rectangle"
+        case .spine: "figure.arms.open"
+        case .video: "film"
+        }
+    }
+
+    func includes(_ wallpaper: Wallpaper, activeID: UUID?) -> Bool {
+        switch self {
+        case .all: true
+        case .onDesktop: wallpaper.id == activeID
+        case .spine: wallpaper.kind.isSpine
+        case .video: wallpaper.kind == .video
+        }
+    }
+}
+
 struct LibraryView: View {
     @ObservedObject var library: WallpaperLibrary
+    @State private var filter = LibraryFilter.all
+    @State private var searchText = ""
 
     private let columns = [GridItem(.adaptive(minimum: 240), spacing: 20)]
 
-    var body: some View {
-        Group {
-            if library.wallpapers.isEmpty {
-                emptyState
-            } else {
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 20) {
-                        ForEach(library.wallpapers) { wallpaper in
-                            tile(for: wallpaper)
-                        }
-                    }
-                    .padding(24)
-                }
-            }
+    private var visibleWallpapers: [Wallpaper] {
+        library.wallpapers.filter { wallpaper in
+            filter.includes(wallpaper, activeID: library.activeWallpaperID)
+                && (searchText.isEmpty || wallpaper.title.localizedCaseInsensitiveContains(searchText))
         }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .safeAreaInset(edge: .bottom, spacing: 0) { statusBar }
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            sidebar
+                .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
+        } detail: {
+            detail
+                .navigationTitle(filter.title)
+                .navigationSubtitle("\(visibleWallpapers.count) items")
+        }
+        .searchable(text: $searchText, placement: .toolbar, prompt: "Search")
         .toolbar { toolbarContent }
-        .navigationTitle("Stillwater")
         .alert("Something went wrong", isPresented: Binding(
             get: { library.errorMessage != nil },
             set: { if !$0 { library.errorMessage = nil } }
@@ -35,28 +70,69 @@ struct LibraryView: View {
         }
     }
 
+    private var sidebar: some View {
+        List(selection: $filter) {
+            Section("Library") {
+                ForEach([LibraryFilter.all, .onDesktop, .spine, .video], id: \.self) { item in
+                    Label(item.title, systemImage: item.symbol)
+                        .badge(library.wallpapers.filter {
+                            item.includes($0, activeID: library.activeWallpaperID)
+                        }.count)
+                }
+            }
+            Section("Desktop") {
+                Toggle(isOn: Binding(
+                    get: { library.spineInteractionEnabled },
+                    set: { library.setSpineInteractionEnabled($0) }
+                )) {
+                    Label("Interaction", systemImage: "hand.draw")
+                }
+                .help("Click and hold on the desktop, then drag to move the Spine target.")
+                Toggle(isOn: Binding(
+                    get: { library.spineDebugMode },
+                    set: { library.setSpineDebugMode($0) }
+                )) {
+                    Label("Debug Overlay", systemImage: "viewfinder.circle")
+                }
+                .help("Show Spine collider outlines and tracking targets.")
+            }
+        }
+        .listStyle(.sidebar)
+    }
+
+    private var detail: some View {
+        Group {
+            if library.wallpapers.isEmpty {
+                emptyState
+            } else if visibleWallpapers.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 34, weight: .light))
+                        .foregroundStyle(.tertiary)
+                    Text(searchText.isEmpty ? "Nothing Here Yet" : "No Results")
+                        .font(.title3.weight(.semibold))
+                    Text(searchText.isEmpty ? "Apply a wallpaper to see it here." : "Try a different search.")
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 20) {
+                        ForEach(visibleWallpapers) { wallpaper in
+                            tile(for: wallpaper)
+                        }
+                    }
+                    .padding(24)
+                }
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .safeAreaInset(edge: .bottom, spacing: 0) { statusBar }
+    }
+
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .automatic) {
-            Button {
-                library.setSpineInteractionEnabled(!library.spineInteractionEnabled)
-            } label: {
-                Label("Interact", systemImage: library.spineInteractionEnabled ? "hand.draw.fill" : "hand.draw")
-                    .foregroundStyle(library.spineInteractionEnabled ? Color.accentColor : Color.primary)
-            }
-            .help(
-                library.spineInteractionEnabled
-                    ? "Interaction is on. Click and hold on the desktop, then drag to move the Spine target."
-                    : "Turn on desktop interaction for Spine wallpapers."
-            )
-            Button {
-                library.setSpineDebugMode(!library.spineDebugMode)
-            } label: {
-                Label("Debug", systemImage: library.spineDebugMode ? "viewfinder.circle.fill" : "viewfinder.circle")
-                    .foregroundStyle(library.spineDebugMode ? Color.orange : Color.primary)
-            }
-            .id(library.spineDebugMode)
-            .help("Show Spine collider outlines and tracking targets.")
             Button {
                 library.exportDebugCapture()
             } label: {
