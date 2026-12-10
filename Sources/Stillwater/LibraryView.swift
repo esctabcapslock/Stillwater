@@ -3,7 +3,6 @@ import SwiftUI
 
 struct LibraryView: View {
     @ObservedObject var library: WallpaperLibrary
-    @Environment(\.colorScheme) private var colorScheme
 
     private let columns = [GridItem(.adaptive(minimum: 190), spacing: 14)]
 
@@ -24,7 +23,6 @@ struct LibraryView: View {
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .preferredColorScheme(colorScheme)
         .alert("Something went wrong", isPresented: Binding(
             get: { library.errorMessage != nil },
             set: { if !$0 { library.errorMessage = nil } }
@@ -36,74 +34,23 @@ struct LibraryView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Stillwater")
-                    .font(.system(size: 24, weight: .semibold, design: .rounded))
-                Text("Your desktop, in motion")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            HStack(spacing: 8) {
-                Button {
-                    library.setSpineInteractionEnabled(!library.spineInteractionEnabled)
-                } label: {
-                    Label(
-                        "Interact: \(library.spineInteractionEnabled ? "On" : "Off")",
-                        systemImage: library.spineInteractionEnabled ? "hand.draw.fill" : "hand.draw"
-                    )
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Stillwater")
+                        .font(.system(size: 24, weight: .semibold, design: .rounded))
+                    Text("Your desktop, in motion")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.bordered)
-                .tint(library.spineInteractionEnabled ? .green : .secondary)
-                .help("Click and hold on the Finder desktop, then drag to move the Spine IK target.")
-                Button {
-                    library.setSpineDebugMode(!library.spineDebugMode)
-                } label: {
-                    Label(
-                        "Debug: \(library.spineDebugMode ? "On" : "Off")",
-                        systemImage: library.spineDebugMode ? "viewfinder" : "viewfinder.circle"
-                    )
-                }
-                .id(library.spineDebugMode)
-                .buttonStyle(.bordered)
-                .tint(library.spineDebugMode ? .orange : .secondary)
-                .help("Show Spine collider outlines and tracking targets.")
-                Button {
-                    // macOS 14 renamed the selector from showPreferencesWindow:.
-                    if !NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) {
-                        NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
-                    }
-                } label: {
-                    Label("Settings", systemImage: "gearshape")
-                }
-                .buttonStyle(.bordered)
-                .help("Open Spine rendering settings.")
-                Button {
-                    library.exportDebugCapture()
-                } label: {
-                    Label("Export Capture", systemImage: "camera")
-                }
-                .buttonStyle(.bordered)
-                .disabled(library.activeWallpaperID == nil)
-                .help("Save a full-size PNG of the active Spine preview, including debug overlays.")
-                SpineUpscaleStatusLabel(status: library.spineUpscaleStatus)
-                if library.spineInteractionEnabled {
-                    Label(
-                        library.isSpineDragging ? "Drag detected" : "Enabled · hold and drag on desktop",
-                        systemImage: library.isSpineDragging ? "hand.draw.fill" : "hand.draw"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(Color.accentColor)
-                }
-
+                .lineLimit(1)
+                Spacer(minLength: 16)
                 Button {
                     library.importSpine()
                 } label: {
                     Label("Import Spine", systemImage: "figure.arms.open")
                 }
                 .buttonStyle(.bordered)
-
                 Button {
                     library.importWallpaper()
                 } label: {
@@ -112,10 +59,79 @@ struct LibraryView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(.accentColor)
             }
+            HStack(spacing: 8) {
+                toolButtons
+                Spacer(minLength: 8)
+                statusViews
+            }
         }
+        .lineLimit(1)
         .padding(.horizontal, 24)
-        .padding(.vertical, 20)
+        .padding(.vertical, 16)
         .background(.bar)
+    }
+
+    private var toolButtons: some View {
+        HStack(spacing: 8) {
+            Button {
+                library.setSpineInteractionEnabled(!library.spineInteractionEnabled)
+            } label: {
+                Label(
+                    "Interact: \(library.spineInteractionEnabled ? "On" : "Off")",
+                    systemImage: library.spineInteractionEnabled ? "hand.draw.fill" : "hand.draw"
+                )
+            }
+            .buttonStyle(.bordered)
+            .tint(library.spineInteractionEnabled ? .green : .secondary)
+            .help("Click and hold on the Finder desktop, then drag to move the Spine IK target.")
+            Button {
+                library.setSpineDebugMode(!library.spineDebugMode)
+            } label: {
+                Label(
+                    "Debug: \(library.spineDebugMode ? "On" : "Off")",
+                    systemImage: library.spineDebugMode ? "viewfinder" : "viewfinder.circle"
+                )
+            }
+            .id(library.spineDebugMode)
+            .buttonStyle(.bordered)
+            .tint(library.spineDebugMode ? .orange : .secondary)
+            .help("Show Spine collider outlines and tracking targets.")
+            Button {
+                // macOS 14 renamed the selector from showPreferencesWindow:.
+                if !NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) {
+                    NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+                }
+            } label: {
+                Label("Settings", systemImage: "gearshape")
+            }
+            .buttonStyle(.bordered)
+            .help("Open Spine rendering settings.")
+            Button {
+                library.exportDebugCapture()
+            } label: {
+                Label("Export Capture", systemImage: "camera")
+            }
+            .buttonStyle(.bordered)
+            .disabled(library.activeWallpaperID == nil)
+            .help("Save a full-size PNG of the active Spine preview, including debug overlays.")
+        }
+        .fixedSize()
+    }
+
+    private var statusViews: some View {
+        HStack(spacing: 12) {
+            SpineUpscaleStatusLabel(status: library.spineUpscaleStatus)
+            if library.spineInteractionEnabled {
+                Label(
+                    library.isSpineDragging ? "Drag detected" : "Hold and drag on desktop",
+                    systemImage: library.isSpineDragging ? "hand.draw.fill" : "hand.draw"
+                )
+                .font(.caption)
+                .foregroundStyle(Color.accentColor)
+            }
+        }
+        .lineLimit(1)
+        .truncationMode(.tail)
     }
 
     private func tile(for wallpaper: Wallpaper) -> WallpaperTile {
