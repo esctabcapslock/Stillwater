@@ -59,6 +59,7 @@ struct Wallpaper: Identifiable, Codable, Equatable {
     var lobbyProfileBookmark: Data?
     var audioEnabled = false
     var subtitlesEnabled = false
+    var videoFit = VideoFit.fill
     var spineScale = 1.0
     var spineOffsetX = 0.0
     var spineOffsetY = 0.0
@@ -78,6 +79,7 @@ struct Wallpaper: Identifiable, Codable, Equatable {
         case lobbyProfileBookmark
         case audioEnabled
         case subtitlesEnabled
+        case videoFit
         case spineScale
         case spineOffsetX
         case spineOffsetY
@@ -127,6 +129,7 @@ struct Wallpaper: Identifiable, Codable, Equatable {
         lobbyProfileBookmark = try container.decodeIfPresent(Data.self, forKey: .lobbyProfileBookmark)
         audioEnabled = try container.decodeIfPresent(Bool.self, forKey: .audioEnabled) ?? false
         subtitlesEnabled = try container.decodeIfPresent(Bool.self, forKey: .subtitlesEnabled) ?? false
+        videoFit = try container.decodeIfPresent(VideoFit.self, forKey: .videoFit) ?? .fill
         spineScale = try container.decodeIfPresent(Double.self, forKey: .spineScale) ?? 1
         spineOffsetX = try container.decodeIfPresent(Double.self, forKey: .spineOffsetX) ?? 0
         spineOffsetY = try container.decodeIfPresent(Double.self, forKey: .spineOffsetY) ?? 0
@@ -744,7 +747,8 @@ final class WallpaperLibrary: ObservableObject {
                 desktopManager.showVideo(
                     at: url,
                     audioEnabled: wallpaper.audioEnabled,
-                    subtitlesEnabled: wallpaper.subtitlesEnabled
+                    subtitlesEnabled: wallpaper.subtitlesEnabled,
+                    fit: wallpaper.videoFit
                 )
             }
             activeWallpaperID = wallpaper.id
@@ -778,6 +782,13 @@ final class WallpaperLibrary: ObservableObject {
         if activeWallpaperID == wallpaper.id {
             apply(wallpapers[index])
         }
+    }
+
+    func updateVideoFit(for wallpaper: Wallpaper, fit: VideoFit) {
+        guard let index = wallpapers.firstIndex(where: { $0.id == wallpaper.id }) else { return }
+        wallpapers[index].videoFit = fit
+        save()
+        if activeWallpaperID == wallpaper.id { desktopManager.updateVideoFit(fit) }
     }
 
     func updateSpinePlacement(

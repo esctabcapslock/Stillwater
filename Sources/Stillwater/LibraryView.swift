@@ -209,6 +209,7 @@ struct LibraryView: View {
                 )
             },
             updateSettings: { library.updateSettings(for: wallpaper, audioEnabled: $0, subtitlesEnabled: $1) },
+            updateVideoFit: { library.updateVideoFit(for: wallpaper, fit: $0) },
             close: { inspectedID = nil }
         )
         .id(wallpaper.id)

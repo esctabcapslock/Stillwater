@@ -144,7 +144,7 @@ final class DesktopWallpaperManager {
         window.handleDesktopPointer(screenPoint: point, isPressed: isPressed)
     }
 
-    func showVideo(at url: URL, audioEnabled: Bool, subtitlesEnabled: Bool) {
+    func showVideo(at url: URL, audioEnabled: Bool, subtitlesEnabled: Bool, fit: VideoFit = .fill) {
         pendingSpineLoadID = nil
         upscaleCancellation?.cancel()
         onUpscaleStatus?(.off)
@@ -166,7 +166,7 @@ final class DesktopWallpaperManager {
             window.onPlaybackError = { [weak self] error in
                 self?.onPlaybackError?(error)
             }
-            window.play(url: url, audioEnabled: audioEnabled, subtitlesEnabled: subtitlesEnabled)
+            window.play(url: url, audioEnabled: audioEnabled, subtitlesEnabled: subtitlesEnabled, fit: fit)
             windows[screen] = window
             window.orderFrontRegardless()
         }
@@ -203,6 +203,12 @@ final class DesktopWallpaperManager {
                 lobbyProfile: lobbyProfile,
                 requestID: requestID
             )
+        }
+    }
+
+    func updateVideoFit(_ fit: VideoFit) {
+        for window in windows.values {
+            (window as? DesktopWallpaperWindow)?.setFit(fit)
         }
     }
 

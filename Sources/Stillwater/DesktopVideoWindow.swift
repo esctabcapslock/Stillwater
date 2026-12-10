@@ -26,7 +26,6 @@ final class DesktopWallpaperWindow: NSWindow {
         isReleasedWhenClosed = false
         animationBehavior = .none
         playerView.playerLayer.player = player
-        playerView.playerLayer.videoGravity = .resizeAspectFill
         playerView.frame = contentView?.bounds ?? .zero
         playerView.autoresizingMask = [.width, .height]
         contentView = playerView
@@ -35,7 +34,13 @@ final class DesktopWallpaperWindow: NSWindow {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    func play(url: URL, audioEnabled: Bool, subtitlesEnabled: Bool) {
+    func setFit(_ fit: VideoFit) {
+        playerView.fit = fit
+    }
+
+    func play(url: URL, audioEnabled: Bool, subtitlesEnabled: Bool, fit: VideoFit = .fill) {
+        playerView.fit = fit
+        playerView.videoSize = .zero
         self.subtitlesEnabled = subtitlesEnabled
         player.isMuted = !audioEnabled
         let item = AVPlayerItem(url: url)
@@ -57,6 +62,15 @@ final class DesktopWallpaperWindow: NSWindow {
         }
         playbackStatusObserver = statusObserver
         player.play()
+        Task { [weak self] in
+            let asset = AVURLAsset(url: url)
+            guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+                  let natural = try? await track.load(.naturalSize),
+                  let transform = try? await track.load(.preferredTransform)
+            else { return }
+            let size = natural.applying(transform)
+            self?.playerView.videoSize = CGSize(width: abs(size.width), height: abs(size.height))
+        }
         let itemToCheck = item
         Task { [weak self, weak itemToCheck] in
             guard let self, let itemToCheck else { return }
@@ -83,12 +97,44 @@ final class DesktopWallpaperWindow: NSWindow {
 @MainActor
 private final class PlayerLayerView: NSView {
     let playerLayer = AVPlayerLayer()
+    var fit = VideoFit.fill { didSet { needsLayout = true } }
+    var videoSize = CGSize.zero { didSet { needsLayout = true } }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer = playerLayer
+        layer?.addSublayer(playerLayer)
     }
 
     required init?(coder _: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        switch fit {
+        case .fill: place(.resizeAspectFill, in: bounds)
+        case .fit: place(.resizeAspect, in: bounds)
+        case .stretch: place(.resize, in: bounds)
+        case .fitWidth, .fitHeight:
+            guard videoSize.width > 0, videoSize.height > 0 else {
+                place(.resizeAspect, in: bounds)
+                return
+            }
+            let aspect = videoSize.width / videoSize.height
+            let size = fit == .fitWidth
+                ? CGSize(width: bounds.width, height: bounds.width / aspect)
+                : CGSize(width: bounds.height * aspect, height: bounds.height)
+            place(.resize, in: CGRect(
+                x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                width: size.width, height: size.height
+            ))
+        }
+    }
+
+    private func place(_ gravity: AVLayerVideoGravity, in frame: CGRect) {
+        playerLayer.videoGravity = gravity
+        playerLayer.frame = frame
+    }
 }

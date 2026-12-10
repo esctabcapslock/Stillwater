@@ -7,6 +7,7 @@ struct WallpaperInspector: View {
     let updateAnimation: (String) -> Void
     let updatePlacement: (String, Double, Double, Double) -> Void
     let updateSettings: (Bool?, Bool?) -> Void
+    let updateVideoFit: (VideoFit) -> Void
     let close: () -> Void
 
     @State private var scale = 1.0
@@ -63,6 +64,17 @@ struct WallpaperInspector: View {
 
     @ViewBuilder
     private var videoSettings: some View {
+        Picker("Fit", selection: Binding(
+            get: { wallpaper.videoFit },
+            set: { updateVideoFit($0) }
+        )) {
+            ForEach(VideoFit.allCases) { Text($0.title).tag($0) }
+        }
+        Text(wallpaper.videoFit.detail)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        Divider()
         Toggle("Play sound", isOn: Binding(
             get: { wallpaper.audioEnabled },
             set: { updateSettings($0, nil) }
