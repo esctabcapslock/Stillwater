@@ -109,6 +109,7 @@ struct LibraryView: View {
 
     private func tile(for wallpaper: Wallpaper) -> WallpaperTile {
         let preview: () async -> NSView? = { await library.spinePreviewView(for: wallpaper) }
+        let releasePreview: () -> Void = { library.releaseSpinePreview(for: wallpaper) }
         let updateAnimation: (String) -> Void = { animation in
             library.updateSpineAnimation(for: wallpaper, animation: animation)
         }
@@ -131,6 +132,7 @@ struct LibraryView: View {
             kind: wallpaper.kind,
             interactionProfileDetails: { library.interactionProfileDetails(for: wallpaper) },
             spinePreview: preview,
+            releaseSpinePreview: releasePreview,
             spineAnimations: wallpaper.spineAnimations,
             interactionTargetBone: wallpaper.spineInteractionTargetBone,
             updateAnimation: updateAnimation,
@@ -168,6 +170,7 @@ private struct WallpaperTile: View {
     let kind: WallpaperKind
     let interactionProfileDetails: () -> (details: InteractionProfileDetails?, error: String?)
     let spinePreview: () async -> NSView?
+    let releaseSpinePreview: () -> Void
     let spineAnimations: [SpineAnimationInfo]
     let interactionTargetBone: String?
     let updateAnimation: (String) -> Void
@@ -191,6 +194,7 @@ private struct WallpaperTile: View {
                     url: url,
                     kind: kind,
                     spinePreview: spinePreview,
+                    releaseSpinePreview: releaseSpinePreview,
                     spinePlacement: {
                         let placement = placementsByAnimation[selectedAnimation] ?? SpineAnimationPlacement()
                         return SpinePlacement(
@@ -409,10 +413,12 @@ private struct VideoThumbnail: View {
     let url: URL?
     let kind: WallpaperKind
     let spinePreview: () async -> NSView?
+    let releaseSpinePreview: () -> Void
     let spinePlacement: SpinePlacement
     let spineAnimation: String
     @State private var spineView: NSView?
     @State private var image: NSImage?
+    @State private var isOnScreen = false
 
     var body: some View {
         GeometryReader { _ in
@@ -441,10 +447,22 @@ private struct VideoThumbnail: View {
                         }
                 }
             }
+            .onAppear { isOnScreen = true }
+            .onDisappear {
+                isOnScreen = false
+                guard kind.isSpine else { return }
+                spineView = nil
+                releaseSpinePreview()
+            }
             .task(id: "\(url?.absoluteString ?? (kind.isSpine ? "spine" : "none")):\(spineAnimation)") {
                 spineView = nil
                 if kind.isSpine {
                     let preview = await spinePreview()
+                    // The tile may have scrolled away while the view was loading; do not keep it alive.
+                    guard isOnScreen else {
+                        releaseSpinePreview()
+                        return
+                    }
                     spineView = preview
                 } else if let url {
                     let asset = AVURLAsset(url: url)

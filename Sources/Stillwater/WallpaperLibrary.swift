@@ -248,6 +248,7 @@ final class WallpaperLibrary: ObservableObject {
                     {
                         wallpaper.spineAnimation = idleAnimation
                     }
+                    temporaryCaptureWallpaperIDs.insert(wallpaper.id)
                     wallpapers.insert(wallpaper, at: 0)
                     apply(wallpaper)
                 } catch {
@@ -813,6 +814,7 @@ final class WallpaperLibrary: ObservableObject {
                 }
                 if !temporaryCaptureWallpaperIDs.contains(wallpaper.id) { save() }
             }
+            // A tile that scrolled away while the view was loading must not keep a live preview.
             if matchesSelectedAnimation {
                 spinePreviewCache[wallpaper.id] = runtimeView.view
             }
@@ -823,6 +825,11 @@ final class WallpaperLibrary: ObservableObject {
             NSLog("Spine preview failed: %@", String(reflecting: error))
             return nil
         }
+    }
+
+    /// Drops the cached preview of a thumbnail that left the screen so only visible tiles run a Spine view.
+    func releaseSpinePreview(for wallpaper: Wallpaper) {
+        spinePreviewCache.removeValue(forKey: wallpaper.id)
     }
 
     func remove(_ wallpaper: Wallpaper) {
@@ -865,6 +872,33 @@ final class WallpaperLibrary: ObservableObject {
         return url
     }
 
+    /// Keeps one entry per Spine title or video file. Entries whose source file still exists win,
+    /// then the oldest one, so earlier tuned settings survive.
+    private func removingDuplicates(from items: [Wallpaper]) -> [Wallpaper] {
+        func identity(of item: Wallpaper) -> (key: String, exists: Bool)? {
+            guard let url = try? resolveBookmark(item.bookmark) else { return nil }
+            let exists = FileManager.default.fileExists(atPath: url.path)
+            let key = item.kind.isSpine
+                ? "spine:\(item.title.lowercased())"
+                : "video:\(url.standardizedFileURL.path)"
+            return (key, exists)
+        }
+        var keptByKey: [String: (item: Wallpaper, exists: Bool)] = [:]
+        for item in items {
+            guard let identity = identity(of: item) else { continue }
+            if let current = keptByKey[identity.key] {
+                let candidateWins = (identity.exists && !current.exists)
+                    || (identity.exists == current.exists && item.addedAt < current.item.addedAt)
+                guard candidateWins else { continue }
+            }
+            keptByKey[identity.key] = (item, identity.exists)
+        }
+        let keptIDs = Set(keptByKey.values.map(\.item.id))
+        return items.filter { item in
+            identity(of: item) == nil || keptIDs.contains(item.id)
+        }
+    }
+
     private func isDuplicateSpine(sourceURL: URL) -> Bool {
         let sourcePath = sourceURL.standardizedFileURL.path
         return wallpapers.contains { wallpaper in
@@ -890,8 +924,8 @@ final class WallpaperLibrary: ObservableObject {
         do {
             let data = try Data(contentsOf: storageURL)
             let saved = try JSONDecoder().decode([Wallpaper].self, from: data)
-            wallpapers = saved
-            var didMigrate = false
+            wallpapers = removingDuplicates(from: saved)
+            var didMigrate = wallpapers.count != saved.count
             for index in wallpapers.indices {
                 let needsProfileLookup = wallpapers[index].kind == .spine
                     || (wallpapers[index].kind == .interactionSpine
@@ -921,7 +955,8 @@ final class WallpaperLibrary: ObservableObject {
 
     private func save() {
         do {
-            let data = try JSONEncoder().encode(wallpapers)
+            let persisted = wallpapers.filter { !temporaryCaptureWallpaperIDs.contains($0.id) }
+            let data = try JSONEncoder().encode(persisted)
             try data.write(to: storageURL, options: .atomic)
         } catch {
             errorMessage = error.localizedDescription

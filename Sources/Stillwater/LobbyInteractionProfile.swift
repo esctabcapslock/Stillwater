@@ -27,6 +27,10 @@ struct LobbyInteractionProfile {
         var mostWideScale: Double
         var mostNarrowScale: Double
 
+        /// Used when a sample has no exported background record. Nearly all exported records share these values,
+        /// and an empty root name makes the lookup fall back to the `_home` bone.
+        static let exportedDefault = SceneLayout(skeletonRootName: "", mostWideScale: 1, mostNarrowScale: 1.15)
+
         /// Mirrors the game's UIManualScaleByAspect interpolation around the standard aspect.
         func aspectScale(for aspect: CGFloat) -> CGFloat {
             let standardAspect = 2.0555556
@@ -386,15 +390,22 @@ struct LobbyInteractionProfile {
 
     private static let referenceCameraHeight: CGFloat = 1440
 
+    /// Finds the skeleton root transform by its exported name. A few rigs export a background name that
+    /// differs from the bone name, so fall back to the bone chain's `_home` root.
+    private func skeletonRootTransform(named name: String) -> TransformRecord? {
+        let exact = dragRigs.lazy
+            .flatMap { ($0.boneChain ?? []) + ($0.gameObjectChain ?? []) }
+            .first { $0.name == name }
+        return exact ?? dragRigs.lazy.compactMap { $0.skeletonRootTransformPath?.first }.first
+    }
+
     /// Camera rectangle in skeleton space, rebuilt from exported scene data only.
     /// The skeleton root sits at its exported local position, so the camera centers on the canvas origin
     /// relative to it.
     /// The root transform exists only in the bone chain, never in the game-object chain.
     func sceneCameraBounds(viewportSize: CGSize) -> CGRect? {
-        guard let sceneLayout,
-              let transform = dragRigs.lazy
-                  .flatMap({ ($0.boneChain ?? []) + ($0.gameObjectChain ?? []) })
-                  .first(where: { $0.name == sceneLayout.skeletonRootName })
+        let sceneLayout = sceneLayout ?? .exportedDefault
+        guard let transform = skeletonRootTransform(named: sceneLayout.skeletonRootName)
         else { return nil }
 
         let aspect = max(0.01, viewportSize.width / max(1, viewportSize.height))
