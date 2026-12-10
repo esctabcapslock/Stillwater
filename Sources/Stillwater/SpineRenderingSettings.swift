@@ -146,8 +146,16 @@ struct SpineUpscaleStatusLabel: View {
 
 private func progressText(name: String, fraction: Double, remaining: TimeInterval?) -> String {
     var text = "Upscaling \(name): \(Int(fraction * 100))%"
-    if let remaining, remaining >= 1 { text += " · about \(Int(remaining.rounded())) s left" }
+    if let remaining, remaining >= 1 { text += " · \(formattedDuration(remaining)) left" }
     return text
+}
+
+/// Formats seconds as "14s", "1m 2s", or "1h 5m".
+private func formattedDuration(_ seconds: TimeInterval) -> String {
+    let total = Int(seconds.rounded())
+    if total < 60 { return "\(total)s" }
+    if total < 3600 { return "\(total / 60)m \(total % 60)s" }
+    return "\(total / 3600)h \((total % 3600) / 60)m"
 }
 
 struct SettingsView: View {
