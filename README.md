@@ -8,7 +8,7 @@
 
 Stillwater plays video and Spine animation as live wallpapers on macOS. It plays **AVFoundation**-compatible video files, including MP4 and MOV.
 
-Stillwater supports the **Spine 4.2 and 4.3 runtimes** and renders Spine animations with Metal. Spine animations can respond to the pointer, and you can upscale their textures.
+Stillwater supports the **Spine 4.2 and 4.3 runtimes** and renders Spine animations with Metal. Spine animations can respond to the pointer. Built-in support for upscaling models lets you increase texture resolution.
 
 Keep the skeleton file (`.json` or `.skel`), its `.atlas` file and the texture pages in the same folder. Stillwater selects the runtime that matches the skeleton’s Spine version.
 
@@ -18,10 +18,22 @@ Before the first build, download the Spine runtimes into `Vendor/`.
 
 ```sh
 scripts/fetch-spine-runtimes.sh
-swift build --disable-sandbox
 ```
 
 The script downloads a pinned commit for each runtime version and keeps the C++ core and its C API. It removes the official Swift bindings, views, renderers and examples.
+
+### Executable
+
+```sh
+swift run -c release --disable-sandbox Stillwater
+```
+
+### App bundle
+
+```sh
+scripts/make-app-bundle.sh
+open .build/app/Stillwater.app
+```
 
 ## Packages
 

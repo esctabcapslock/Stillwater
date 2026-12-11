@@ -8,7 +8,7 @@
 
 Stillwater는 동영상과 Spine 애니메이션을 움직이는 배경화면으로 재생하는 macOS 앱입니다. macOS의 **AVFoundation**이 재생할 수 있는 MP4, MOV 등의 동영상을 지원합니다.
 
-Stillwater는 **Spine 4.2와 4.3 런타임**을 지원하며 자체 Metal 렌더러로 애니메이션을 그립니다. Spine 애니메이션이 마우스 포인터에 반응하도록 설정하거나 텍스처 해상도를 높일 수 있습니다.
+Stillwater는 **Spine 4.2와 4.3 런타임**을 지원하며 자체 Metal 렌더러로 애니메이션을 그립니다. Spine 애니메이션이 마우스 포인터에 반응하도록 설정할 수 있습니다. 업스케일링 모델 지원이 내장되어 있어 텍스처 해상도를 높일 수 있습니다.
 
 스켈레톤 파일(`.json` 또는 `.skel`)과 `.atlas` 파일, 텍스처 이미지를 같은 폴더에 두세요. Stillwater는 스켈레톤의 Spine 버전에 맞는 런타임을 선택합니다.
 
@@ -18,10 +18,22 @@ Stillwater는 **Spine 4.2와 4.3 런타임**을 지원하며 자체 Metal 렌더
 
 ```sh
 scripts/fetch-spine-runtimes.sh
-swift build --disable-sandbox
 ```
 
 스크립트는 런타임 버전별로 지정된 커밋을 내려받아 C++ 코어와 C API만 남깁니다. 공식 Swift 바인딩, 뷰, 렌더러, 예제는 이 과정에서 제거합니다.
+
+### 실행 파일
+
+```sh
+swift run -c release --disable-sandbox Stillwater
+```
+
+### 앱 번들
+
+```sh
+scripts/make-app-bundle.sh
+open .build/app/Stillwater.app
+```
 
 ## 패키지 구성
 
