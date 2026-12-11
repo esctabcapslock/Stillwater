@@ -189,6 +189,9 @@ final class WallpaperLibrary: ObservableObject {
     @Published private(set) var thumbnailGeneration = 0
     @Published private(set) var spineFrameRate = SpineRenderingSettings.frameRate
     @Published private(set) var spineUpscaleComputeUnits = SpineRenderingSettings.upscaleComputeUnits
+    @Published private(set) var spineCoverageLimitEnabled = SpineRenderingSettings.coverageLimitEnabled
+    @Published private(set) var spineCoverageThreshold = SpineRenderingSettings.coverageThreshold
+    @Published private(set) var spineCoverageFrameRate = SpineRenderingSettings.coverageFrameRate
     @Published private(set) var spineUpscaleBatchSize = SpineRenderingSettings.upscaleBatchSize
     @Published private(set) var spineUpscaleProgressive = SpineRenderingSettings.upscaleProgressive
     @Published var errorMessage: String?
@@ -916,6 +919,29 @@ final class WallpaperLibrary: ObservableObject {
         spineUpscaleComputeUnits = units
         UserDefaults.standard.set(units.rawValue, forKey: SpineRenderingSettings.computeUnitsKey)
         if case .model = spineUpscaleMode { refreshSpineRendering() }
+    }
+
+    func setSpineCoverageLimitEnabled(_ enabled: Bool) {
+        guard spineCoverageLimitEnabled != enabled else { return }
+        spineCoverageLimitEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: SpineRenderingSettings.coverageLimitKey)
+        desktopManager.updateCoverageSettings()
+    }
+
+    func setSpineCoverageThreshold(_ percent: Int) {
+        let value = min(max(percent, 1), 100)
+        guard spineCoverageThreshold != value else { return }
+        spineCoverageThreshold = value
+        UserDefaults.standard.set(value, forKey: SpineRenderingSettings.coverageThresholdKey)
+        desktopManager.updateCoverageSettings()
+    }
+
+    func setSpineCoverageFrameRate(_ rate: Int) {
+        let value = min(max(rate, 1), 60)
+        guard spineCoverageFrameRate != value else { return }
+        spineCoverageFrameRate = value
+        UserDefaults.standard.set(value, forKey: SpineRenderingSettings.coverageFrameRateKey)
+        desktopManager.updateCoverageSettings()
     }
 
     func setSpineUpscaleBatchSize(_ size: Int) {

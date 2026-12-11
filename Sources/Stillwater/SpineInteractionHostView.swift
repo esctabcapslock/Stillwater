@@ -151,6 +151,15 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
         }
     }
 
+    /// Caps the frame rate below the user's setting, or restores the setting when `limit` is nil.
+    func setFrameRateLimit(_ limit: Int?) {
+        let rate = min(SpineRenderingSettings.frameRate, limit ?? .max)
+        let views = [background, content].compactMap { $0 as? MTKView }
+        for view in views where view.preferredFramesPerSecond != rate {
+            view.preferredFramesPerSecond = rate
+        }
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         setRenderingAllowed(window != nil)

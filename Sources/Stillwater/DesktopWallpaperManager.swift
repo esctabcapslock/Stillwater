@@ -14,6 +14,9 @@ final class DesktopWallpaperManager {
     var isApplyingIntermediate = false
     private var spineInteractionEnabled = false
     private var globalInteractionMonitor: Any?
+    var coverageTimer: Timer?
+    private var frontmostAppObserver: NSObjectProtocol?
+    private var frontmostBundleIdentifier: String?
     private var activeSpinePlacement = SpinePlacement()
     private(set) var isPlaybackPaused = false
     private var spineDebugMode = false
@@ -28,31 +31,38 @@ final class DesktopWallpaperManager {
         guard spineInteractionEnabled != enabled else { return }
         spineInteractionEnabled = enabled
         if enabled {
+            // The frontmost app only changes on app switches, so track it instead of asking on every mouse event.
+            frontmostBundleIdentifier = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            frontmostAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+            ) { [weak self] notification in
+                let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                let identifier = app?.bundleIdentifier
+                MainActor.assumeIsolated { self?.frontmostBundleIdentifier = identifier }
+            }
             globalInteractionMonitor = NSEvent.addGlobalMonitorForEvents(
                 matching: [.mouseMoved, .leftMouseDragged, .leftMouseDown, .leftMouseUp]
             ) { [weak self] event in
                 let eventType = event.type
                 let screenPoint = NSEvent.mouseLocation
-                let frontmostBundleIdentifier = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
                 Task { @MainActor in
-                    self?.handleGlobalDesktopPointer(
-                        eventType: eventType,
-                        screenPoint: screenPoint,
-                        frontmostBundleIdentifier: frontmostBundleIdentifier
-                    )
+                    self?.handleGlobalDesktopPointer(eventType: eventType, screenPoint: screenPoint)
                 }
             }
         } else if let globalInteractionMonitor {
             NSEvent.removeMonitor(globalInteractionMonitor)
             self.globalInteractionMonitor = nil
+            if let frontmostAppObserver {
+                NSWorkspace.shared.notificationCenter.removeObserver(frontmostAppObserver)
+                self.frontmostAppObserver = nil
+            }
             endSpineDrag()
         }
     }
 
     private func handleGlobalDesktopPointer(
         eventType: NSEvent.EventType,
-        screenPoint: CGPoint,
-        frontmostBundleIdentifier: String?
+        screenPoint: CGPoint
     ) {
         if eventType == .leftMouseUp {
             finishPetting(at: screenPoint)
@@ -451,6 +461,7 @@ extension DesktopWallpaperManager {
         let previous = windows
         windows = created
         applyPlaybackPause()
+        updateCoverageSettings()
         created.values.forEach { $0.orderFrontRegardless() }
         // Keep the old windows underneath until the new view has drawn, or the desktop flashes through.
         Self.closeWhenDrawn(previous: Array(previous.values), replacement: Array(created.values))

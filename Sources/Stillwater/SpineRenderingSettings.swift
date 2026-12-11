@@ -11,6 +11,9 @@ enum SpineRenderingSettings {
     static let batchSizeKey = "Stillwater.spineUpscaleBatchSize"
     static let progressiveKey = "Stillwater.spineUpscaleProgressive"
     static let batchSizes = [1, 2, 4, 8]
+    static let coverageLimitKey = "Stillwater.spineCoverageLimit"
+    static let coverageThresholdKey = "Stillwater.spineCoverageThreshold"
+    static let coverageFrameRateKey = "Stillwater.spineCoverageFrameRate"
     static let frameRates = [15, 24, 30, 60]
 
     static var antialiasingEnabled: Bool {
@@ -41,6 +44,23 @@ enum SpineRenderingSettings {
     /// Whether the desktop swaps in each model-upscaled page as soon as it finishes.
     static var upscaleProgressive: Bool {
         UserDefaults.standard.object(forKey: progressiveKey) as? Bool ?? true
+    }
+
+    /// Whether the frame rate drops while other windows cover most of the wallpaper.
+    static var coverageLimitEnabled: Bool {
+        UserDefaults.standard.object(forKey: coverageLimitKey) as? Bool ?? true
+    }
+
+    /// Percentage of the screen that must be covered before the frame rate is limited (default 90).
+    static var coverageThreshold: Int {
+        let value = UserDefaults.standard.integer(forKey: coverageThresholdKey)
+        return value == 0 ? 90 : min(max(value, 1), 100)
+    }
+
+    /// Frame rate used while covered (default 10).
+    static var coverageFrameRate: Int {
+        let value = UserDefaults.standard.integer(forKey: coverageFrameRateKey)
+        return value == 0 ? 10 : min(max(value, 1), 60)
     }
 
     /// The MSAA sample count to request, or 1 when anti-aliasing is off or unsupported.
@@ -259,9 +279,34 @@ private struct SpineSettingsView: View {
                 )) {
                     ForEach(SpineRenderingSettings.frameRates, id: \.self) { Text("\($0) fps").tag($0) }
                 }
-                Text("Lower frame rates use less CPU and GPU. Rendering also pauses while the wallpaper is covered.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Toggle("Limit frame rate while covered", isOn: Binding(
+                    get: { library.spineCoverageLimitEnabled },
+                    set: { library.setSpineCoverageLimitEnabled($0) }
+                ))
+                HStack {
+                    Text("When windows cover")
+                    TextField("", value: Binding(
+                        get: { library.spineCoverageThreshold },
+                        set: { library.setSpineCoverageThreshold($0) }
+                    ), format: .number)
+                        .frame(width: 48)
+                        .multilineTextAlignment(.trailing)
+                    Text("% limit to")
+                    TextField("", value: Binding(
+                        get: { library.spineCoverageFrameRate },
+                        set: { library.setSpineCoverageFrameRate($0) }
+                    ), format: .number)
+                        .frame(width: 40)
+                        .multilineTextAlignment(.trailing)
+                    Text("fps")
+                }
+                .disabled(!library.spineCoverageLimitEnabled)
+                Text(
+                    "Lower frame rates use less CPU and GPU. Rendering pauses when the wallpaper is fully hidden; "
+                        + "the covered share is checked every 2 seconds."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
             Section("Thumbnails") {
                 HStack {

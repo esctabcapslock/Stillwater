@@ -8,9 +8,11 @@ struct PlaybackBar: View {
     let setPaused: (Bool) -> Void
     @State private var isDragging = false
     @State private var dragTime = 0.0
+    @State private var isHovering = false
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+        // Each tick re-lays out the whole library window, so tick fast only while the bar is being used.
+        TimelineView(.periodic(from: .now, by: isHovering || isDragging ? 0.25 : 1)) { _ in
             if let current = position() {
                 HStack(spacing: 8) {
                     Button {
@@ -44,6 +46,7 @@ struct PlaybackBar: View {
                 }
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
+                .onHover { isHovering = $0 }
             }
         }
     }
