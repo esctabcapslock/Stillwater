@@ -1,6 +1,6 @@
 # Stillwater interaction file
 
-An interaction file describes how a character reacts to the pointer. It lists the areas that respond, what plays
+An interaction file describes how a skeleton reacts to the pointer. It lists the areas that respond, what plays
 when they are pressed or dragged, and which sounds go with it. It does not depend on the animation runtime.
 
 - File name: `<name>.stillwater.json`, next to the skeleton it belongs to (for example `hero.stillwater.json`).
@@ -29,12 +29,12 @@ when they are pressed or dragged, and which sounds go with it. It does not depen
 |---|---|---|
 | `format` | yes | Always `"stillwater-bone-interaction"`. |
 | `version` | yes | Format version, an integer. This document describes `1`. |
-| `scene` | no | Camera framing and background. Without it the camera frames the character automatically. |
+| `scene` | no | Camera framing and background. Without it the camera frames the skeleton automatically. |
 | `defaultMix` | no | Crossfade time in seconds for animations that give no `mix`. Default `0.2`. |
 | `defaultAnimation` | no | The animation shown when the library has no selection. Without it, the first animation `start` plays is used. |
 | `targetBone` | no | Bone the eyes or gaze follow when no interaction names one. |
-| `start` | no | Actions that run once when the character loads. |
-| `interactions` | no | The interactive areas. Without any, the character only plays its start actions. |
+| `start` | no | Actions that run once when the skeleton loads. |
+| `interactions` | no | The interactive areas. Without any, it only plays its start actions. |
 
 Unknown keys are ignored. Unknown `type` or `do` values are skipped with a warning. A file written for a newer
 version still loads.
@@ -54,7 +54,7 @@ version still loads.
 - `aspectScale`: the view scale on displays wider (`wide`) or narrower (`narrow`) than the standard aspect ratio.
   `1` means no change.
 - `background`: base name of a second skeleton in the same folder (`<name>.skel` or `.json`, plus `<name>.atlas`).
-  It is drawn behind the character with the same camera.
+  It is drawn behind the main skeleton with the same camera.
 
 ## Coordinates
 
@@ -230,7 +230,7 @@ Runs the next item of a list on each call and wraps around.
 Each entry of `items` is one action without `type`. It can also be an array of actions that run together, such as
 an animation and two voice lines.
 
-The position is remembered per `cycle` while the character is shown. Cycles with the same `group` share one
+The position is remembered per `cycle` while the wallpaper is shown. Cycles with the same `group` share one
 position, so several areas can step through one list of lines:
 
 ```json
@@ -239,7 +239,7 @@ position, so several areas can step through one list of lines:
 
 ## Start actions
 
-`start` is a list of actions without `type`. Without it, the character plays the animation chosen in the library,
+`start` is a list of actions without `type`. Without it, the wallpaper plays the animation chosen in the library,
 looping on track 0.
 
 ```json
@@ -298,7 +298,7 @@ The loader rejects the file when `format` or `version` is wrong, the JSON is inv
 missing. It skips an interaction or event with a warning when it is otherwise unusable:
 
 - a polygon with fewer than three points,
-- a `play` or `follow` that names an animation or bone the skeleton lacks (checked when the character loads;
+- a `play` or `follow` that names an animation or bone the skeleton lacks (checked when the skeleton loads;
   the action then does nothing),
 - a `sound` whose file is missing or whose path escapes the folder,
 - an unknown `type` or `do`.

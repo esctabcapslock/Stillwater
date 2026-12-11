@@ -97,7 +97,7 @@ struct InteractionProfileDetailsSheet: View {
             } else {
                 Text(error ?? "The interaction data could not be read.")
                     .foregroundStyle(.secondary)
-                Text("Expected a .stillwater.json file beside the skeleton, or an exported lobby folder nearby.")
+                Text("Expected a .stillwater.json file beside the skeleton.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

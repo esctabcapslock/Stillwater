@@ -5,6 +5,16 @@ import SwiftUI
 enum SoundSettings {
     static let changedNotification = Notification.Name("Stillwater.soundSettingsChanged")
 
+    /// The switch for all sound in the app. A sound plays only when this and its own switches are on.
+    static var allSoundsEnabled: Bool {
+        UserDefaults.standard.object(forKey: "Stillwater.sound.all") as? Bool ?? true
+    }
+
+    static func setAllSoundsEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: "Stillwater.sound.all")
+        NotificationCenter.default.post(name: changedNotification, object: nil)
+    }
+
     private static func key(_ id: String, _ name: String) -> String { "Stillwater.sound.\(id).\(name)" }
 
     static func isEnabled(_ type: AudioTypeDefinition) -> Bool {
@@ -31,10 +41,10 @@ enum SoundSettings {
 /// Settings tab for the sounds of the active wallpaper. Its rows are the audio types the wallpaper's file defines.
 struct SoundSettingsView: View {
     @ObservedObject var library: WallpaperLibrary
-    @State private var types: [AudioTypeDefinition] = []
-
     var body: some View {
-        Form {
+        // Read on every update, so the list follows the active wallpaper without needing a reopen.
+        let types = library.audioTypesOfActiveWallpaper()
+        return Form {
             Section {
                 if types.isEmpty {
                     Text("The active wallpaper has no sounds.")
@@ -53,8 +63,6 @@ struct SoundSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { types = library.audioTypesOfActiveWallpaper() }
-        .onChange(of: library.activeWallpaperID) { _ in types = library.audioTypesOfActiveWallpaper() }
     }
 
     private struct TypeRow: View {

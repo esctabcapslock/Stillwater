@@ -5,8 +5,8 @@ import XCTest
 
 /// Every display gets its own view of a character, but the files and page textures are loaded once. These tests
 /// check that views built from one set of assets share its textures, keep their own pose, pointer state and camera,
-/// and that a replaced set of windows is freed at once. Uses `SPINE42_SKELETON` and `SPINE42_ATLAS`, a lobby export
-/// folder with its interaction profile; tests skip without them.
+/// and that a replaced set of windows is freed at once. Uses `SPINE42_SKELETON` and `SPINE42_ATLAS`, a skeleton
+/// that has a `.stillwater.json`; tests skip without them.
 @MainActor
 final class SpineSharedAssetTests: XCTestCase {
     private struct Files {
@@ -26,10 +26,10 @@ final class SpineSharedAssetTests: XCTestCase {
     private func files() throws -> Files {
         let environment = ProcessInfo.processInfo.environment
         guard let skeleton = environment["SPINE42_SKELETON"], let atlas = environment["SPINE42_ATLAS"],
-              let profile = try? StillwaterInteraction.loadResolved(
-                  from: URL(fileURLWithPath: skeleton).deletingLastPathComponent()
+              let profile = try? StillwaterInteraction.load(
+                  from: StillwaterInteraction.fileURL(besides: URL(fileURLWithPath: skeleton))
               )
-        else { throw XCTSkip("Set SPINE42_SKELETON and SPINE42_ATLAS to a lobby export folder.") }
+        else { throw XCTSkip("Set SPINE42_SKELETON and SPINE42_ATLAS to a skeleton with a .stillwater.json.") }
         return Files(skeleton: URL(fileURLWithPath: skeleton), atlas: URL(fileURLWithPath: atlas), profile: profile)
     }
 

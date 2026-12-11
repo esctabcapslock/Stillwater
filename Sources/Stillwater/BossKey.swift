@@ -247,6 +247,24 @@ private struct ShortcutRecorder: NSViewRepresentable {
     }
 }
 
+/// The switch for all sound, at the top of the sidebar's desktop section.
+struct AllSoundsSwitch: View {
+    @State private var enabled = SoundSettings.allSoundsEnabled
+
+    var body: some View {
+        SidebarSwitchRow(isOn: Binding(
+            get: { enabled },
+            set: {
+                enabled = $0
+                SoundSettings.setAllSoundsEnabled($0)
+            }
+        )) {
+            Label("Sound", systemImage: enabled ? "speaker.wave.2" : "speaker.slash")
+        }
+        .help("Turn off every sound: videos and the sounds of Spine wallpapers.")
+    }
+}
+
 /// Gives every sidebar row an icon of the same width, so the titles line up.
 struct SidebarRowLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {

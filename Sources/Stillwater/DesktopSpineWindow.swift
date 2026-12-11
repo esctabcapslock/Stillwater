@@ -158,6 +158,9 @@ struct SpineViewport {
 final class DesktopSpineWindow: NSWindow {
     /// Only touched on the main thread (init, close) and in deinit, when nothing else can reach the window.
     private nonisolated(unsafe) var occlusionObserver: NSObjectProtocol?
+    private var pendingPause: DispatchWorkItem?
+    /// Seconds the wallpaper must stay covered before the animation stops.
+    static let pauseDelay: TimeInterval = 10
 
     init(screen: NSScreen, content: NSView) {
         super.init(
@@ -190,6 +193,7 @@ final class DesktopSpineWindow: NSWindow {
     }
 
     override func close() {
+        pendingPause?.cancel()
         // A closed window stops listening now rather than whenever it is finally deallocated.
         removeOcclusionObserver()
         super.close()
@@ -203,9 +207,25 @@ final class DesktopSpineWindow: NSWindow {
     }
 
     /// Stops the animation while the wallpaper is fully covered, for example by a full-screen app.
+    /// The pause waits for `pauseDelay`, so briefly covering the desktop does not freeze the animation. Showing
+    /// the wallpaper again resumes at once and cancels a pause that has not happened yet.
     private func updateRenderingPause() {
-        NSLog("Desktop window occlusion visible=%d", occlusionState.contains(.visible) ? 1 : 0)
-        (contentView as? SpineInteractionHostView)?.setPlayingAllowed(occlusionState.contains(.visible))
+        let visible = occlusionState.contains(.visible)
+        NSLog("Desktop window occlusion visible=%d", visible ? 1 : 0)
+        pendingPause?.cancel()
+        pendingPause = nil
+        guard !visible else {
+            (contentView as? SpineInteractionHostView)?.setPlayingAllowed(true)
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.occlusionState.contains(.visible) else { return }
+                (self.contentView as? SpineInteractionHostView)?.setPlayingAllowed(false)
+            }
+        }
+        pendingPause = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pauseDelay, execute: work)
     }
 
     override var canBecomeKey: Bool { false }

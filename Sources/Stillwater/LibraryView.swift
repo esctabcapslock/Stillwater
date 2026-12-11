@@ -56,6 +56,7 @@ struct LibraryView: View {
                 }
             }
             Section("Desktop") {
+                AllSoundsSwitch()
                 SidebarSwitchRow(isOn: Binding(
                     get: { library.spineInteractionEnabled },
                     set: { library.setSpineInteractionEnabled($0) }

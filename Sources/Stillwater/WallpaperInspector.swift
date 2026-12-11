@@ -136,7 +136,7 @@ struct WallpaperInspector: View {
                 interactionDetailsError = result.error
                 showInteractionDetails = true
             } label: {
-                let detected = wallpaper.lobbyProfileBookmark != nil
+                let detected = wallpaper.interactionBookmark != nil
                 Label(
                     detected ? "Interaction data detected" : "Interaction data not confirmed",
                     systemImage: detected ? "checkmark.circle" : "exclamationmark.triangle"

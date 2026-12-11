@@ -3,8 +3,9 @@ import StillwaterSpineMetal
 import XCTest
 
 /// A view built by an adapter must be freed once nothing outside holds it, or every closed wallpaper window
-/// would keep its page textures alive. Paths come from `SPINE42_SKELETON`/`SPINE42_ATLAS` (a lobby export folder,
-/// so the profile path is covered too) and `SPINE43_SKELETON`/`SPINE43_ATLAS`; tests skip without them.
+/// would keep its page textures alive. Paths come from `SPINE42_SKELETON`/`SPINE42_ATLAS` (a skeleton with a
+/// `.stillwater.json`, so the interaction path is covered too) and `SPINE43_SKELETON`/`SPINE43_ATLAS`.
+/// Tests skip without them.
 @MainActor
 final class SpineViewLifetimeTests: XCTestCase {
     private static let viewport = CGSize(width: 1280, height: 800)
@@ -43,10 +44,10 @@ final class SpineViewLifetimeTests: XCTestCase {
     func testProfileViewsAreFreedAfterPointerInteraction() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let skeleton = environment["SPINE42_SKELETON"], let atlas = environment["SPINE42_ATLAS"],
-              let profile = try? StillwaterInteraction.loadResolved(
-                  from: URL(fileURLWithPath: skeleton).deletingLastPathComponent()
+              let profile = try? StillwaterInteraction.load(
+                  from: StillwaterInteraction.fileURL(besides: URL(fileURLWithPath: skeleton))
               )
-        else { throw XCTSkip("Set SPINE42_SKELETON and SPINE42_ATLAS to a lobby export folder.") }
+        else { throw XCTSkip("Set SPINE42_SKELETON and SPINE42_ATLAS to a skeleton with a .stillwater.json.") }
         let probe = try await buildAndDrop(Spine42RuntimeAdapter(), skeleton: skeleton, atlas: atlas, profile: profile)
         await drain()
         XCTAssertNil(probe.host, "host view")

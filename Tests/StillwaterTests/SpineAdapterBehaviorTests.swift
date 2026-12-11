@@ -4,27 +4,27 @@ import XCTest
 
 /// Pins what both runtime adapters do with a character, through the same seams the app uses: the view they return,
 /// its pointer callback, the frame driver and the debug label. Paths come from `SPINE42_SKELETON`/`SPINE42_ATLAS`
-/// (a lobby export folder, whose JSON files hold the interaction profile) and `SPINE43_SKELETON`/`SPINE43_ATLAS`;
+/// (a folder with a `.stillwater.json` beside the skeleton) and `SPINE43_SKELETON`/`SPINE43_ATLAS`;
 /// tests skip without them.
 @MainActor
 final class SpineAdapterBehaviorTests: XCTestCase {
     private static let viewport = CGSize(width: 1280, height: 800)
 
-    func testLobbyLabelFollowsHoverPressAndRelease() async throws {
-        let scene = try await lobbyScene()
-        let rig = try XCTUnwrap(scene.profile.hitPriorityRigs.first)
-        let point = try XCTUnwrap(scene.pointInside(rig))
+    func testLabelFollowsHoverPressAndRelease() async throws {
+        let scene = try await loadedCharacter()
+        let target = try XCTUnwrap(scene.firstAreaWithPlayEvents())
+        let point = try XCTUnwrap(scene.center(of: target))
 
         scene.runFrames(2)
         XCTAssertTrue(scene.label.hasPrefix("Hover · none"), scene.label)
 
         scene.movePointer(to: point, pressed: false)
         scene.runFrames(1)
-        XCTAssertTrue(scene.label.hasPrefix("Hover · \(rig.gameObject) · \(rig.bone)"), scene.label)
+        XCTAssertTrue(scene.label.hasPrefix("Hover · \(target.id)"), scene.label)
 
         scene.movePointer(to: point, pressed: true)
         scene.runFrames(1)
-        XCTAssertTrue(scene.label.hasPrefix("Selected · \(rig.gameObject) · \(rig.bone)"), scene.label)
+        XCTAssertTrue(scene.label.hasPrefix("Selected · \(target.id)"), scene.label)
 
         scene.movePointer(to: point, pressed: false)
         scene.runFrames(2)
@@ -35,37 +35,37 @@ final class SpineAdapterBehaviorTests: XCTestCase {
         XCTAssertTrue(scene.label.hasPrefix("Hover · none"), scene.label)
     }
 
-    func testHoldingARigPlaysItsDragClipAndReleasingPlaysTheEndClip() async throws {
-        let scene = try await lobbyScene()
-        let rig = try XCTUnwrap(scene.profile.hitPriorityRigs.first)
-        let ing = try XCTUnwrap(scene.profile.clip(for: rig.ingClipRef))
-        let end = try XCTUnwrap(scene.profile.clip(for: rig.endClipRef))
-        let point = try XCTUnwrap(scene.pointInside(rig))
+    func testHoldingAnAreaPlaysItsPressClipAndReleasingPlaysTheReleaseClip() async throws {
+        let scene = try await loadedCharacter()
+        let target = try XCTUnwrap(scene.firstAreaWithPlayEvents())
+        let point = try XCTUnwrap(scene.center(of: target))
+        let press = try XCTUnwrap(scene.playAction(of: target, on: .press))
+        let release = try XCTUnwrap(scene.playAction(of: target, on: .release))
         scene.runFrames(2)
-        XCTAssertFalse(scene.label.contains("T\(ing.track) \(ing.clipName)"), scene.label)
+        XCTAssertFalse(scene.label.contains("T\(press.track) \(press.clip)"), scene.label)
 
         scene.movePointer(to: point, pressed: true)
         scene.runFrames(1)
-        try await Task.sleep(nanoseconds: UInt64((rig.triggerDelay + 0.05) * 1_000_000_000))
+        try await Task.sleep(nanoseconds: UInt64((target.holdDelay + 0.05) * 1_000_000_000))
         scene.runFrames(2)
-        XCTAssertTrue(scene.label.contains("T\(ing.track) \(ing.clipName)"), scene.label)
+        XCTAssertTrue(scene.label.contains("T\(press.track) \(press.clip)"), scene.label)
 
         scene.movePointer(to: point, pressed: false)
         scene.runFrames(2)
-        XCTAssertTrue(scene.label.contains("T\(end.track) \(end.clipName)"), scene.label)
+        XCTAssertTrue(scene.label.contains("T\(release.track) \(release.clip)"), scene.label)
     }
 
-    func testProfileStartsItsDefaultSequenceOnTheFirstFrame() async throws {
-        let scene = try await lobbyScene()
-        let sequence = try XCTUnwrap(scene.profile.defaultAnimationSequence)
+    func testFileStartsItsStartActionsOnTheFirstFrame() async throws {
+        let scene = try await loadedCharacter()
+        guard case let .play(first)? = scene.profile.start.first?.kind else { return XCTFail("no start play") }
         XCTAssertEqual(scene.runtime.metadata.defaultAnimation, scene.profile.defaultAnimationName)
         scene.runFrames(2)
-        XCTAssertTrue(scene.label.contains("T\(sequence.intro.track) \(sequence.intro.clipName)"), scene.label)
+        XCTAssertTrue(scene.label.contains("T\(first.track) \(first.clip)"), scene.label)
     }
 
-    func testProfileSetsTheDragTargetBoneOfTheFirstPriorityRig() async throws {
-        let scene = try await lobbyScene()
-        XCTAssertEqual(scene.runtime.metadata.interactionTargetBone, scene.profile.preferredDragRig?.bone)
+    func testFileSetsTheTargetBone() async throws {
+        let scene = try await loadedCharacter()
+        XCTAssertEqual(scene.runtime.metadata.interactionTargetBone, scene.profile.targetBone)
     }
 
     func testPlainSkeletonsPlayTheRequestedAnimationAndFrameTheirBounds() async throws {
@@ -119,32 +119,6 @@ final class SpineAdapterBehaviorTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(scene.bone(named: "hip")).localPosition, setupHip)
     }
 
-    /// A profile whose rigs have no exact collider still names its first rig's bone as the drag target.
-    func testProfileWithoutExactCollidersFallsBackToTheFirstRigBone() async throws {
-        let scene = try await lobbyScene()
-        var rigs = scene.profile.dragRigs
-        for index in rigs.indices { rigs[index].boxCollider.x = 0 }
-        let profile = LobbyInteractionProfile(
-            dragRigs: rigs,
-            clips: scene.profile.clips,
-            sceneLayout: scene.profile.sceneLayout
-        )
-        XCTAssertNil(profile.preferredDragRig)
-        let backend = try XCTUnwrap(backends().first)
-        let runtime = try await backend.adapter.makeView(
-            atlasURL: backend.atlas,
-            skeletonURL: backend.skeleton,
-            placement: SpinePlacement(),
-            viewportSize: Self.viewport,
-            animation: "",
-            showsPointerMarker: false,
-            debugOverlayEnabled: false,
-            interaction: profile.converted(),
-            backgroundAtlasURL: nil
-        )
-        XCTAssertEqual(runtime.metadata.interactionTargetBone, rigs.first?.bone)
-    }
-
     // MARK: Harness
 
     private struct Backend {
@@ -189,11 +163,11 @@ final class SpineAdapterBehaviorTests: XCTestCase {
         return view.subviews.lazy.compactMap { self.overlay(in: $0) }.first
     }
 
-    /// A 4.2 character with its lobby profile, driven frame by frame without a window.
+    /// A 4.2 character with its interaction file, driven frame by frame without a window.
     @MainActor
-    private struct LobbyScene {
+    private struct LoadedCharacter {
         var runtime: SpineRuntimeView
-        var profile: LobbyInteractionProfile
+        var profile: StillwaterInteraction
         var driver: SpineFrameDriver
         var host: SpineInteractionHostView
         var overlay: SpinePointerOverlayView
@@ -212,25 +186,36 @@ final class SpineAdapterBehaviorTests: XCTestCase {
             host.onPointerMove?(point.map { driver.viewPoint(fromSkeleton: $0) }, pressed)
         }
 
-        func pointInside(_ rig: LobbyInteractionProfile.DragRig) -> CGPoint? {
-            let corners = rig.colliderCornersInSkeletonLocal()
-            guard corners.count == 4 else { return nil }
-            return CGPoint(
-                x: corners.map(\.x).reduce(0, +) / 4,
-                y: corners.map(\.y).reduce(0, +) / 4
-            )
+        /// The first area that has a `play` action on press and on release.
+        func firstAreaWithPlayEvents() -> Interaction? {
+            profile.interactions.first {
+                $0.area != nil && playAction(of: $0, on: .press) != nil && playAction(of: $0, on: .release) != nil
+            }
+        }
+
+        func playAction(of interaction: Interaction, on trigger: InteractionTrigger) -> PlayAction? {
+            for event in interaction.events where event.type == trigger {
+                if case let .play(play) = event.action.kind { return play }
+            }
+            return nil
+        }
+
+        func center(of interaction: Interaction) -> CGPoint? {
+            guard let polygon = interaction.area?.polygon, !polygon.isEmpty else { return nil }
+            let count = Double(polygon.count)
+            return CGPoint(x: polygon.map(\.x).reduce(0, +) / count, y: polygon.map(\.y).reduce(0, +) / count)
         }
     }
 
-    private func lobbyScene() async throws -> LobbyScene {
+    private func loadedCharacter() async throws -> LoadedCharacter {
         let environment = ProcessInfo.processInfo.environment
         guard let skeleton = environment["SPINE42_SKELETON"], let atlas = environment["SPINE42_ATLAS"] else {
-            throw XCTSkip("Set SPINE42_SKELETON and SPINE42_ATLAS to a lobby export folder.")
+            throw XCTSkip("Set SPINE42_SKELETON and SPINE42_ATLAS to a skeleton with a .stillwater.json.")
         }
         let skeletonURL = URL(fileURLWithPath: skeleton)
-        let profile: LobbyInteractionProfile
+        let profile: StillwaterInteraction
         do {
-            profile = try LobbyInteractionProfile.load(from: skeletonURL.deletingLastPathComponent())
+            profile = try StillwaterInteraction.load(from: StillwaterInteraction.fileURL(besides: skeletonURL))
         } catch {
             throw XCTSkip("No interaction profile beside \(skeleton).")
         }
@@ -242,11 +227,11 @@ final class SpineAdapterBehaviorTests: XCTestCase {
             animation: "",
             showsPointerMarker: false,
             debugOverlayEnabled: false,
-            interaction: profile.converted(),
+            interaction: profile,
             backgroundAtlasURL: nil
         )
         let view = try XCTUnwrap(metalView(in: runtime.view))
-        return try LobbyScene(
+        return try LoadedCharacter(
             runtime: runtime,
             profile: profile,
             driver: view.controller,

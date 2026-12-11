@@ -18,29 +18,6 @@ enum WallpaperKind: String, Codable {
         case .interactionSpine: String(localized: "Interaction Spine")
         }
     }
-
-    init(from decoder: Decoder) throws {
-        let value = try decoder.singleValueContainer().decode(String.self)
-        if let kind = Self(rawValue: value) {
-            self = kind
-        } else if Self.isLegacyInteractionKind(value) {
-            self = .interactionSpine
-        } else {
-            throw try DecodingError.dataCorruptedError(
-                in: decoder.singleValueContainer(),
-                debugDescription: "Unsupported wallpaper kind."
-            )
-        }
-    }
-
-    private static func isLegacyInteractionKind(_ value: String) -> Bool {
-        value.localizedCaseInsensitiveContains("lobby") && value.localizedCaseInsensitiveContains("spine")
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(rawValue)
-    }
 }
 
 struct SpineAnimationPlacement: Codable, Equatable {
@@ -56,7 +33,7 @@ struct Wallpaper: Identifiable, Codable, Equatable {
     var addedAt: Date
     var kind: WallpaperKind = .video
     var atlasBookmark: Data?
-    var lobbyProfileBookmark: Data?
+    var interactionBookmark: Data?
     var audioEnabled = false
     var subtitlesEnabled = false
     var videoFit = VideoFit.fill
@@ -76,7 +53,7 @@ struct Wallpaper: Identifiable, Codable, Equatable {
         case addedAt
         case kind
         case atlasBookmark
-        case lobbyProfileBookmark
+        case interactionBookmark
         case audioEnabled
         case subtitlesEnabled
         case videoFit
@@ -104,13 +81,13 @@ struct Wallpaper: Identifiable, Codable, Equatable {
         addedAt = .now
     }
 
-    init(skeletonURL: URL, atlasURL: URL, lobbyProfileURL: URL? = nil) throws {
+    init(skeletonURL: URL, atlasURL: URL, interactionURL: URL? = nil) throws {
         id = UUID()
         title = skeletonURL.deletingPathExtension().lastPathComponent
-        kind = lobbyProfileURL == nil ? .spine : .interactionSpine
+        kind = interactionURL == nil ? .spine : .interactionSpine
         bookmark = Self.pathData(for: skeletonURL)
         atlasBookmark = Self.pathData(for: atlasURL)
-        lobbyProfileBookmark = lobbyProfileURL.map(Self.pathData(for:))
+        interactionBookmark = interactionURL.map(Self.pathData(for:))
         addedAt = .now
     }
 
@@ -126,7 +103,7 @@ struct Wallpaper: Identifiable, Codable, Equatable {
         addedAt = try container.decode(Date.self, forKey: .addedAt)
         kind = try container.decodeIfPresent(WallpaperKind.self, forKey: .kind) ?? .video
         atlasBookmark = try container.decodeIfPresent(Data.self, forKey: .atlasBookmark)
-        lobbyProfileBookmark = try container.decodeIfPresent(Data.self, forKey: .lobbyProfileBookmark)
+        interactionBookmark = try container.decodeIfPresent(Data.self, forKey: .interactionBookmark)
         audioEnabled = try container.decodeIfPresent(Bool.self, forKey: .audioEnabled) ?? false
         subtitlesEnabled = try container.decodeIfPresent(Bool.self, forKey: .subtitlesEnabled) ?? false
         videoFit = try container.decodeIfPresent(VideoFit.self, forKey: .videoFit) ?? .fill
@@ -279,9 +256,9 @@ final class WallpaperLibrary: ObservableObject {
     }
 
     private func idleAnimationName(for wallpaper: Wallpaper) -> String? {
-        guard let profileBookmark = wallpaper.lobbyProfileBookmark,
+        guard let profileBookmark = wallpaper.interactionBookmark,
               let profileURL = try? resolveBookmark(profileBookmark),
-              let profile = try? StillwaterInteraction.loadResolved(from: profileURL)
+              let profile = try? StillwaterInteraction.load(from: profileURL)
         else { return nil }
         return profile.idleAnimationName
     }
@@ -488,8 +465,8 @@ final class WallpaperLibrary: ObservableObject {
     private func exportInteractionSample(from directory: URL, to outputURL: URL) async -> String {
         do {
             var wallpaper = try makeInteractionWallpaper(from: directory)
-            let profileURL = wallpaper.lobbyProfileBookmark.flatMap { try? resolveBookmark($0) }
-            let profile = profileURL.flatMap { try? StillwaterInteraction.loadResolved(from: $0) }
+            let profileURL = wallpaper.interactionBookmark.flatMap { try? resolveBookmark($0) }
+            let profile = profileURL.flatMap { try? StillwaterInteraction.load(from: $0) }
             let idleAnimation = profile?.idleAnimationName
             if let idleAnimation {
                 wallpaper.spineAnimation = idleAnimation
@@ -521,7 +498,7 @@ final class WallpaperLibrary: ObservableObject {
               }),
               let profileURL = InteractionDiscovery.find(for: skeletonURL)
         else { throw CocoaError(.fileReadCorruptFile) }
-        return try Wallpaper(skeletonURL: skeletonURL, atlasURL: atlasURL, lobbyProfileURL: profileURL)
+        return try Wallpaper(skeletonURL: skeletonURL, atlasURL: atlasURL, interactionURL: profileURL)
     }
 
     private static func safeCaptureFileName(_ title: String) -> String {
@@ -532,7 +509,7 @@ final class WallpaperLibrary: ObservableObject {
 
     private func interactionBatchCandidates() -> [URL] {
         let sampleRoot = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-            .appendingPathComponent("data/legacy", isDirectory: true)
+            .appendingPathComponent("data/stillwater", isDirectory: true)
         let folders = (try? FileManager.default.contentsOfDirectory(
             at: sampleRoot,
             includingPropertiesForKeys: [.isDirectoryKey],
@@ -748,11 +725,11 @@ final class WallpaperLibrary: ObservableObject {
                     errorMessage = "No .atlas file was found beside \(skeletonURL.lastPathComponent)."
                     continue
                 }
-                let profileURL = InteractionDiscovery.prepare(for: skeletonURL)
+                let profileURL = InteractionDiscovery.find(for: skeletonURL)
                 let wallpaper = try Wallpaper(
                     skeletonURL: skeletonURL,
                     atlasURL: atlasURL,
-                    lobbyProfileURL: profileURL
+                    interactionURL: profileURL
                 )
                 guard !isDuplicateSpine(sourceURL: skeletonURL) else {
                     duplicates.append(skeletonURL.deletingPathExtension().lastPathComponent)
@@ -841,7 +818,7 @@ final class WallpaperLibrary: ObservableObject {
         for wallpaper: Wallpaper, skeleton: URL, atlas: URL
     ) -> (urls: [URL], pending: Bool) {
         let profile = wallpaper.kind == .interactionSpine
-            ? ((try? loadInteraction(bookmark: wallpaper.lobbyProfileBookmark)) ?? nil)
+            ? ((try? loadInteraction(bookmark: wallpaper.interactionBookmark)) ?? nil)
             : nil
         let background = profile?.backgroundFiles(besides: skeleton)?.atlas
         let originals = [atlas] + [background].compactMap { $0 }
@@ -866,7 +843,7 @@ final class WallpaperLibrary: ObservableObject {
         let size = LockScreenSpineRenderer.screenPixelSize()
         let parts: [String] = [Self.fileFingerprint(skeletonURL)] + atlases.urls.map(Self.fileFingerprint) + [
             animation, "\(placement.scale)|\(placement.offsetX)|\(placement.offsetY)",
-            "\(wallpaper.kind.rawValue)|\(wallpaper.lobbyProfileBookmark?.count ?? 0)", "\(size.width)x\(size.height)"
+            "\(wallpaper.kind.rawValue)|\(wallpaper.interactionBookmark?.count ?? 0)", "\(size.width)x\(size.height)"
         ]
         let fingerprint = parts.joined(separator: "|")
         let job = LockScreenSpineJob(
@@ -900,7 +877,7 @@ final class WallpaperLibrary: ObservableObject {
         }
         let adapter = try SpineRuntimeRegistry.adapter(for: skeletonURL)
         let interaction = wallpaper.kind == .interactionSpine
-            ? try loadInteraction(bookmark: wallpaper.lobbyProfileBookmark)
+            ? try loadInteraction(bookmark: wallpaper.interactionBookmark)
             : nil
         let saved = wallpaper.spinePlacement(for: wallpaper.selectedSpineAnimation)
         let runtimeView = try await adapter.makeView(
@@ -1002,7 +979,7 @@ final class WallpaperLibrary: ObservableObject {
                 let atlasURL = try resolveBookmark(atlasBookmark)
                 resolvedSpineURLs = (skeletonURL, atlasURL)
                 let interaction = wallpaper.kind == .interactionSpine
-                    ? try loadInteraction(bookmark: wallpaper.lobbyProfileBookmark)
+                    ? try loadInteraction(bookmark: wallpaper.interactionBookmark)
                     : nil
                 try SpineFileDiagnostics.validateVersion(at: skeletonURL)
                 let saved = wallpaper.spinePlacement(for: wallpaper.selectedSpineAnimation)
@@ -1220,7 +1197,7 @@ final class WallpaperLibrary: ObservableObject {
             defer {
                 if hasSkeletonAccess { skeletonURL.stopAccessingSecurityScopedResource() }
             }
-            let bookmarkedURL = wallpaper.lobbyProfileBookmark.flatMap { try? resolveBookmark($0) }
+            let bookmarkedURL = wallpaper.interactionBookmark.flatMap { try? resolveBookmark($0) }
             guard let profileURL = bookmarkedURL ?? InteractionDiscovery.find(for: skeletonURL) else {
                 return (nil, String(localized: "No interaction file was found nearby."))
             }
@@ -1228,7 +1205,7 @@ final class WallpaperLibrary: ObservableObject {
             defer {
                 if hasAccess { profileURL.stopAccessingSecurityScopedResource() }
             }
-            let interaction = try StillwaterInteraction.loadResolved(from: profileURL)
+            let interaction = try StillwaterInteraction.load(from: profileURL)
             return (interaction.details(fileName: profileURL.lastPathComponent), nil)
         } catch {
             return (nil, error.localizedDescription)
@@ -1253,7 +1230,7 @@ final class WallpaperLibrary: ObservableObject {
             let selectedAnimation = wallpaper.spineAnimation
             var matchesSelectedAnimation = true
             let interaction = wallpaper.kind == .interactionSpine
-                ? try loadInteraction(bookmark: wallpaper.lobbyProfileBookmark)
+                ? try loadInteraction(bookmark: wallpaper.interactionBookmark)
                 : nil
             let runtimeView = try await adapter.makeView(
                 atlasURL: atlasURL,
@@ -1349,7 +1326,7 @@ final class WallpaperLibrary: ObservableObject {
             return [
                 file(String(localized: "Skeleton"), wallpaper.bookmark),
                 file(String(localized: "Atlas"), wallpaper.atlasBookmark),
-                file(String(localized: "Interaction"), wallpaper.lobbyProfileBookmark)
+                file(String(localized: "Interaction"), wallpaper.interactionBookmark)
             ].compactMap { $0 }
         }
         return [file(String(localized: "Video"), wallpaper.bookmark)].compactMap { $0 }
@@ -1359,7 +1336,7 @@ final class WallpaperLibrary: ObservableObject {
     func audioTypesOfActiveWallpaper() -> [AudioTypeDefinition] {
         guard let wallpaper = wallpapers.first(where: { $0.id == activeWallpaperID }),
               wallpaper.kind == .interactionSpine,
-              let interaction = try? loadInteraction(bookmark: wallpaper.lobbyProfileBookmark)
+              let interaction = try? loadInteraction(bookmark: wallpaper.interactionBookmark)
         else { return [] }
         return interaction.audioTypes
     }
@@ -1437,7 +1414,7 @@ final class WallpaperLibrary: ObservableObject {
         defer {
             if hasAccess { url.stopAccessingSecurityScopedResource() }
         }
-        return try StillwaterInteraction.loadResolved(from: url)
+        return try StillwaterInteraction.load(from: url)
     }
 
     private func load() {
@@ -1450,13 +1427,13 @@ final class WallpaperLibrary: ObservableObject {
             for index in wallpapers.indices {
                 let needsProfileLookup = wallpapers[index].kind == .spine
                     || (wallpapers[index].kind == .interactionSpine
-                        && wallpapers[index].lobbyProfileBookmark == nil)
+                        && wallpapers[index].interactionBookmark == nil)
                 guard needsProfileLookup,
                       let skeletonURL = try? resolveBookmark(wallpapers[index].bookmark)
                 else { continue }
                 if let bookmark = discoveredProfileBookmark(for: skeletonURL) {
                     wallpapers[index].kind = .interactionSpine
-                    wallpapers[index].lobbyProfileBookmark = bookmark
+                    wallpapers[index].interactionBookmark = bookmark
                     didMigrate = true
                 } else if wallpapers[index].kind == .interactionSpine {
                     wallpapers[index].kind = .spine

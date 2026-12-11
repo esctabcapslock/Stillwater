@@ -7,6 +7,9 @@ final class DesktopWallpaperWindow: NSWindow {
     private var looper: AVPlayerLooper?
     private let playerView = PlayerLayerView()
     private var subtitlesEnabled = false
+    /// What the wallpaper itself asks for; the all-sounds switch can still silence it.
+    private var wantsAudio = false
+    private var soundObserver: NSObjectProtocol?
     var onPlaybackError: ((Error) -> Void)?
 
     init(screen: NSScreen) {
@@ -50,6 +53,25 @@ final class DesktopWallpaperWindow: NSWindow {
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
     }
 
+    private func setWantsAudio(_ wanted: Bool) {
+        wantsAudio = wanted
+        applyMute()
+        observeSoundSettings()
+    }
+
+    private func observeSoundSettings() {
+        guard soundObserver == nil else { return }
+        soundObserver = NotificationCenter.default.addObserver(
+            forName: SoundSettings.changedNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyMute() }
+        }
+    }
+
+    private func applyMute() {
+        player.isMuted = !(wantsAudio && SoundSettings.allSoundsEnabled)
+    }
+
     func setFit(_ fit: VideoFit) {
         playerView.fit = fit
     }
@@ -58,7 +80,7 @@ final class DesktopWallpaperWindow: NSWindow {
         playerView.fit = fit
         playerView.videoSize = .zero
         self.subtitlesEnabled = subtitlesEnabled
-        player.isMuted = !audioEnabled
+        setWantsAudio(audioEnabled)
         let item = AVPlayerItem(url: url)
         Task { [weak self, weak item] in
             guard let self, let item else { return }

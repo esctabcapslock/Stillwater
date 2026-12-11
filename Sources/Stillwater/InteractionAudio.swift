@@ -59,7 +59,7 @@ final class InteractionAudio {
     }
 
     private func isEnabled(_ type: AudioTypeDefinition?) -> Bool {
-        type.map(SoundSettings.isEnabled) ?? true
+        SoundSettings.allSoundsEnabled && (type.map(SoundSettings.isEnabled) ?? true)
     }
 
     private func start(_ request: Request) {

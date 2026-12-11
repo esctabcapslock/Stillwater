@@ -132,52 +132,11 @@ extension StillwaterInteraction {
     }
 }
 
-/// Finds the interaction data of a skeleton and turns exported lobby folders into interaction files.
+/// Finds the interaction file of a skeleton.
 enum InteractionDiscovery {
-    /// The skeleton's own `.stillwater.json`, or else an exported lobby folder nearby. Writes nothing.
+    /// The skeleton's own `<name>.stillwater.json`, if it exists.
     static func find(for skeletonURL: URL) -> URL? {
         let own = StillwaterInteraction.fileURL(besides: skeletonURL)
-        if FileManager.default.fileExists(atPath: own.path) { return own }
-        return LobbyInteractionProfile.discover(for: skeletonURL)
-    }
-
-    /// Like `find`, but an exported folder is converted into an interaction file first, beside the skeleton or,
-    /// when that folder cannot be written, in Application Support. If neither works the folder itself is returned
-    /// and read through the converter each time.
-    static func prepare(for skeletonURL: URL) -> URL? {
-        guard let found = find(for: skeletonURL) else { return nil }
-        guard (try? found.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true,
-              let profile = try? LobbyInteractionProfile.load(from: found),
-              let data = try? profile.converted().encoded()
-        else { return found }
-        for target in [StillwaterInteraction.fileURL(besides: skeletonURL), fallbackURL(for: skeletonURL)] {
-            do {
-                try FileManager.default.createDirectory(
-                    at: target.deletingLastPathComponent(), withIntermediateDirectories: true
-                )
-                try data.write(to: target, options: .atomic)
-                return target
-            } catch {
-                continue
-            }
-        }
-        return found
-    }
-
-    private static func fallbackURL(for skeletonURL: URL) -> URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let name = skeletonURL.deletingPathExtension().lastPathComponent
-        let key = String(UInt(bitPattern: skeletonURL.standardizedFileURL.path.hashValue), radix: 16)
-        return support.appendingPathComponent("Stillwater/Interactions/\(name)-\(key).stillwater.json")
-    }
-}
-
-extension StillwaterInteraction {
-    /// Reads an interaction file, or converts an exported lobby folder on the fly.
-    static func loadResolved(from url: URL) throws -> StillwaterInteraction {
-        if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
-            return try LobbyInteractionProfile.load(from: url).converted()
-        }
-        return try load(from: url)
+        return FileManager.default.fileExists(atPath: own.path) ? own : nil
     }
 }
