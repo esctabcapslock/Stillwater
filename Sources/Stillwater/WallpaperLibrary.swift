@@ -194,10 +194,18 @@ final class WallpaperLibrary: ObservableObject {
     @Published private(set) var spineCoverageFrameRate = SpineRenderingSettings.coverageFrameRate
     @Published private(set) var spineUpscaleBatchSize = SpineRenderingSettings.upscaleBatchSize
     @Published private(set) var spineUpscaleProgressive = SpineRenderingSettings.upscaleProgressive
+    @Published private(set) var lockScreenVideoEnabled = UserDefaults.standard.bool(forKey: lockScreenVideoKey)
+    @Published private(set) var lockScreenStatus = LockScreenStatus.off
     @Published var errorMessage: String?
 
     private let storageURL: URL
     private let desktopManager = DesktopWallpaperManager()
+    private static let lockScreenVideoKey = "Stillwater.lockScreenVideo"
+    private let lockScreenService = LockScreenVideoService()
+    private var lockScreenTask: Task<Void, Never>?
+    private var lockScreenStartedAt = Date()
+    private var lockScreenKey: String?
+    private var isWaitingForUpscale = false
     private var didStart = false
     private var spinePreviewCache: [UUID: NSView] = [:]
     private let thumbnailService = SpineThumbnailService()
@@ -215,6 +223,7 @@ final class WallpaperLibrary: ObservableObject {
         desktopManager.setSpineDebugMode(spineDebugMode)
         desktopManager.onUpscaleStatus = { [weak self] status in
             self?.spineUpscaleStatus = status
+            self?.upscaleStatusChanged(status)
         }
         desktopManager.onPlaybackError = { [weak self] error in
             if let diagnostic = error as? SpineDiagnosticError {
@@ -755,6 +764,188 @@ final class WallpaperLibrary: ObservableObject {
         return (enumerator?.allObjects as? [URL]) ?? []
     }
 
+    func setLockScreenVideoEnabled(_ enabled: Bool) {
+        lockScreenVideoEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.lockScreenVideoKey)
+        syncLockScreen()
+    }
+
+    private enum LockScreenPreparation {
+        case ready(LockScreenContent, key: String)
+        case waitingForUpscale
+        case unavailable
+    }
+
+    /// Re-renders the lock screen video once the desktop has finished upscaling, so it uses the sharper pages.
+    private func upscaleStatusChanged(_ status: SpineUpscaleStatus) {
+        guard lockScreenVideoEnabled else { return }
+        switch status {
+        case .applied:
+            syncLockScreen()
+        case .failed:
+            syncLockScreen(allowOriginalPages: true)
+        case .off:
+            if isWaitingForUpscale { syncLockScreen(allowOriginalPages: true) }
+        case .processing:
+            break
+        }
+    }
+
+    /// The pages the desktop draws for `wallpaper`: the upscaled ones when they exist.
+    /// `pending` is true when upscaling is on but has not produced them yet.
+    private func lockScreenAtlases(
+        for wallpaper: Wallpaper, skeleton: URL, atlas: URL
+    ) -> (urls: [URL], pending: Bool) {
+        let profile = wallpaper.kind == .interactionSpine
+            ? ((try? loadLobbyInteractionProfile(bookmark: wallpaper.lobbyProfileBookmark)) ?? nil)
+            : nil
+        let background = profile?.backgroundFiles(besides: skeleton)?.atlas
+        let originals = [atlas] + [background].compactMap { $0 }
+        if let cached = desktopManager.cachedUpscale(for: originals) { return (cached.map(\.url), false) }
+        return (originals, SpineRenderingSettings.upscaleMode != .off)
+    }
+
+    private func lockScreenPreparation(for wallpaper: Wallpaper, allowOriginalPages: Bool) -> LockScreenPreparation {
+        guard wallpaper.kind.isSpine else {
+            guard let url = resolvedURL(for: wallpaper) else { return .unavailable }
+            return .ready(.video(url), key: Self.fileFingerprint(url))
+        }
+        guard let atlasBookmark = wallpaper.atlasBookmark,
+              let skeletonURL = try? resolveBookmark(wallpaper.bookmark),
+              let atlasURL = try? resolveBookmark(atlasBookmark)
+        else { return .unavailable }
+        let atlases = lockScreenAtlases(for: wallpaper, skeleton: skeletonURL, atlas: atlasURL)
+        if atlases.pending, !allowOriginalPages { return .waitingForUpscale }
+        let animation = wallpaper.selectedSpineAnimation
+        let placement = wallpaper.spinePlacement(for: animation)
+        let duration = wallpaper.spineAnimations.first { $0.name == animation }?.duration ?? 0
+        let size = LockScreenSpineRenderer.screenPixelSize()
+        let parts: [String] = [Self.fileFingerprint(skeletonURL)] + atlases.urls.map(Self.fileFingerprint) + [
+            animation, "\(placement.scale)|\(placement.offsetX)|\(placement.offsetY)",
+            "\(wallpaper.kind.rawValue)|\(wallpaper.lobbyProfileBookmark?.count ?? 0)", "\(size.width)x\(size.height)"
+        ]
+        let fingerprint = parts.joined(separator: "|")
+        let job = LockScreenSpineJob(
+            fingerprint: fingerprint,
+            animationDuration: duration,
+            makeView: { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await lockScreenSpineView(for: wallpaper, viewport: size, pages: atlases.urls)
+            }
+        )
+        return .ready(.spine(job), key: fingerprint)
+    }
+
+    private static func fileFingerprint(_ url: URL) -> String {
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        let modified = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
+        return "\(url.path)|\(values?.fileSize ?? 0)|\(modified)"
+    }
+
+    /// A fresh character view placed the way the desktop shows it, for rendering the lock screen video.
+    /// `pages` are the atlases to draw with: the character's first, then the background's, if any.
+    private func lockScreenSpineView(for wallpaper: Wallpaper, viewport: CGSize, pages: [URL]) async throws -> NSView {
+        guard let atlasBookmark = wallpaper.atlasBookmark else { throw CocoaError(.fileReadCorruptFile) }
+        let skeletonURL = try resolveBookmark(wallpaper.bookmark)
+        let atlasURL = try resolveBookmark(atlasBookmark)
+        let skeletonAccess = skeletonURL.startAccessingSecurityScopedResource()
+        let atlasAccess = atlasURL.startAccessingSecurityScopedResource()
+        defer {
+            if skeletonAccess { skeletonURL.stopAccessingSecurityScopedResource() }
+            if atlasAccess { atlasURL.stopAccessingSecurityScopedResource() }
+        }
+        let adapter = try SpineRuntimeRegistry.adapter(for: skeletonURL)
+        let lobbyProfile = wallpaper.kind == .interactionSpine
+            ? try loadLobbyInteractionProfile(bookmark: wallpaper.lobbyProfileBookmark)
+            : nil
+        let saved = wallpaper.spinePlacement(for: wallpaper.selectedSpineAnimation)
+        let runtimeView = try await adapter.makeView(
+            atlasURL: pages.first ?? atlasURL,
+            skeletonURL: skeletonURL,
+            placement: SpinePlacement(scale: saved.scale, offsetX: saved.offsetX, offsetY: saved.offsetY),
+            viewportSize: viewport,
+            animation: wallpaper.spineAnimation,
+            lobbyProfile: lobbyProfile,
+            backgroundAtlasURL: pages.count > 1 ? pages[1] : nil
+        )
+        return runtimeView.view
+    }
+
+    private func updateLockScreenProgress(_ fraction: Double) {
+        guard case .preparing = lockScreenStatus else { return }
+        // The first few percent are too noisy to extrapolate from.
+        let elapsed = Date().timeIntervalSince(lockScreenStartedAt)
+        let remaining = fraction >= 0.05 ? elapsed * (1 - fraction) / fraction : nil
+        lockScreenStatus = .preparing(fraction, remaining: remaining)
+    }
+
+    /// Brings the lock screen video in line with the active wallpaper and the option. Runs one job at a time.
+    /// A Spine wallpaper waits for the desktop's upscaling unless `allowOriginalPages` says to go without it.
+    private func syncLockScreen(allowOriginalPages: Bool = false) {
+        let service = lockScreenService
+        guard lockScreenVideoEnabled,
+              let wallpaper = wallpapers.first(where: { $0.id == activeWallpaperID })
+        else {
+            stopLockScreen(enabled: lockScreenVideoEnabled)
+            return
+        }
+        let preparation = lockScreenPreparation(for: wallpaper, allowOriginalPages: allowOriginalPages)
+        guard case let .ready(content, key) = preparation else {
+            lockScreenTask?.cancel()
+            lockScreenKey = nil
+            if case .waitingForUpscale = preparation {
+                isWaitingForUpscale = true
+                lockScreenStatus = .waitingForUpscale
+            } else {
+                isWaitingForUpscale = false
+                lockScreenStatus = .failed(String(localized: "The wallpaper file is not available."))
+            }
+            return
+        }
+        isWaitingForUpscale = false
+        // The same picture is already being made or was made; a repeated trigger must not restart the work.
+        let fullKey = "\(wallpaper.id)|\(key)"
+        if fullKey == lockScreenKey {
+            switch lockScreenStatus {
+            case .preparing, .ready: return
+            default: break
+            }
+        }
+        lockScreenKey = fullKey
+        let previous = lockScreenTask
+        previous?.cancel()
+        lockScreenStatus = .preparing(0, remaining: nil)
+        lockScreenStartedAt = Date()
+        let source = LockScreenVideoService.Source(id: wallpaper.id, title: wallpaper.title, content: content)
+        lockScreenTask = Task { [weak self] in
+            await previous?.value
+            do {
+                let info = try await service.sync(source) { fraction in
+                    Task { @MainActor in self?.updateLockScreenProgress(fraction) }
+                }
+                if !Task.isCancelled { self?.lockScreenStatus = .ready(info) }
+            } catch is CancellationError {
+                return
+            } catch {
+                self?.lockScreenStatus = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Removes the lock screen video: the option is off, or no wallpaper is active.
+    private func stopLockScreen(enabled: Bool) {
+        let previous = lockScreenTask
+        previous?.cancel()
+        lockScreenKey = nil
+        isWaitingForUpscale = false
+        lockScreenStatus = enabled ? .noWallpaper : .off
+        let service = lockScreenService
+        lockScreenTask = Task {
+            await previous?.value
+            await service.removeAll()
+        }
+    }
+
     func apply(_ wallpaper: Wallpaper) {
         var resolvedSpineURLs: (skeleton: URL, atlas: URL)?
         do {
@@ -769,15 +960,12 @@ final class WallpaperLibrary: ObservableObject {
                     ? try loadLobbyInteractionProfile(bookmark: wallpaper.lobbyProfileBookmark)
                     : nil
                 try SpineFileDiagnostics.validateVersion(at: skeletonURL)
+                let saved = wallpaper.spinePlacement(for: wallpaper.selectedSpineAnimation)
                 desktopManager.showSpine(
                     skeletonURL: skeletonURL,
                     atlasURL: atlasURL,
                     animation: wallpaper.spineAnimation,
-                    placement: SpinePlacement(
-                        scale: wallpaper.spinePlacement(for: wallpaper.selectedSpineAnimation).scale,
-                        offsetX: wallpaper.spinePlacement(for: wallpaper.selectedSpineAnimation).offsetX,
-                        offsetY: wallpaper.spinePlacement(for: wallpaper.selectedSpineAnimation).offsetY
-                    ),
+                    placement: SpinePlacement(scale: saved.scale, offsetX: saved.offsetX, offsetY: saved.offsetY),
                     lobbyProfile: lobbyProfile
                 )
             } else {
@@ -790,6 +978,7 @@ final class WallpaperLibrary: ObservableObject {
                 )
             }
             activeWallpaperID = wallpaper.id
+            syncLockScreen()
         } catch {
             if let resolvedSpineURLs {
                 let diagnostic = SpineFileDiagnostics.logLoadFailure(
@@ -1106,7 +1295,7 @@ final class WallpaperLibrary: ObservableObject {
             activeWallpaperID = nil
             desktopManager.closeAll()
             UserDefaults.standard.removeObject(forKey: Self.lastAppliedKey)
-            if let first = wallpapers.first { apply(first) }
+            if let first = wallpapers.first { apply(first) } else { syncLockScreen() }
         }
         save()
     }

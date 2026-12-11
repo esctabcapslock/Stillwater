@@ -78,7 +78,7 @@ enum SpinePreviewCapture {
     }
 
     /// Metal views in drawing order, bottom first.
-    private static func metalViews(in view: NSView) -> [MTKView] {
+    static func metalViews(in view: NSView) -> [MTKView] {
         if let metalView = view as? MTKView { return [metalView] }
         return view.subviews.flatMap { metalViews(in: $0) }
     }

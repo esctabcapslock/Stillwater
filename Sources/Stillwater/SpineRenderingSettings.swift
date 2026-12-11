@@ -204,7 +204,7 @@ private func progressText(name: String, fraction: Double, elapsed: TimeInterval)
 }
 
 /// Formats seconds as "14s", "1m 2s", or "1h 5m".
-private func formattedDuration(_ seconds: TimeInterval) -> String {
+func formattedDuration(_ seconds: TimeInterval) -> String {
     let total = Int(seconds.rounded())
     if total < 60 { return "\(total)s" }
     if total < 3600 { return "\(total / 60)m \(total % 60)s" }
@@ -218,6 +218,8 @@ struct SettingsView: View {
         TabView {
             SpineSettingsView(library: library)
                 .tabItem { Label("Spine", systemImage: "figure.arms.open") }
+            LockScreenSettingsView(library: library)
+                .tabItem { Label("Lock Screen", systemImage: "lock.display") }
         }
         .frame(width: 460)
     }
