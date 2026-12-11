@@ -78,7 +78,7 @@ final class SpineAdapterBehaviorTests: XCTestCase {
                 animation: backend.animation,
                 showsPointerMarker: false,
                 debugOverlayEnabled: false,
-                lobbyProfile: nil,
+                interaction: nil,
                 backgroundAtlasURL: nil
             )
             let view = try XCTUnwrap(metalView(in: runtime.view))
@@ -112,7 +112,7 @@ final class SpineAdapterBehaviorTests: XCTestCase {
             animation: backend.animation,
             showsPointerMarker: false,
             debugOverlayEnabled: false,
-            lobbyProfile: nil,
+            interaction: nil,
             backgroundAtlasURL: nil
         )
         let scene = try XCTUnwrap(XCTUnwrap(metalView(in: runtime.view)).controller as? any SpineRigScene)
@@ -139,7 +139,7 @@ final class SpineAdapterBehaviorTests: XCTestCase {
             animation: "",
             showsPointerMarker: false,
             debugOverlayEnabled: false,
-            lobbyProfile: profile,
+            interaction: profile.converted(),
             backgroundAtlasURL: nil
         )
         XCTAssertEqual(runtime.metadata.interactionTargetBone, rigs.first?.bone)
@@ -242,7 +242,7 @@ final class SpineAdapterBehaviorTests: XCTestCase {
             animation: "",
             showsPointerMarker: false,
             debugOverlayEnabled: false,
-            lobbyProfile: profile,
+            interaction: profile.converted(),
             backgroundAtlasURL: nil
         )
         let view = try XCTUnwrap(metalView(in: runtime.view))

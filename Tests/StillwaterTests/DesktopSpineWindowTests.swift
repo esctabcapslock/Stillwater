@@ -22,7 +22,7 @@ final class DesktopSpineWindowTests: XCTestCase {
             animation: "",
             showsPointerMarker: false,
             debugOverlayEnabled: false,
-            lobbyProfile: nil,
+            interaction: nil,
             backgroundAtlasURL: nil
         )
         let window = DesktopSpineWindow(screen: screen, content: runtime.view)

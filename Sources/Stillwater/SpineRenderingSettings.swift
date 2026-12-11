@@ -218,10 +218,82 @@ struct SettingsView: View {
         TabView {
             SpineSettingsView(library: library)
                 .tabItem { Label("Spine", systemImage: "figure.arms.open") }
+            SoundSettingsView(library: library)
+                .tabItem { Label("Sound", systemImage: "speaker.wave.2") }
+            DebugSettingsView(library: library)
+                .tabItem { Label("Debug", systemImage: "ladybug") }
+            BossKeySettingsView(library: library)
+                .tabItem { Label("Boss Key", systemImage: "eye.slash") }
             LockScreenSettingsView(library: library)
                 .tabItem { Label("Lock Screen", systemImage: "lock.display") }
         }
         .frame(width: 460)
+    }
+}
+
+/// The upscaling choice: off, a Lanczos factor, or an installed model. Used in the sidebar and the settings.
+struct UpscaleModePicker: View {
+    @ObservedObject var library: WallpaperLibrary
+    @ObservedObject private var modelStore = UpscaleModelStore.shared
+    /// In the sidebar the title sits above a picker that spans the row; in the settings they share a line.
+    var stacked = false
+
+    var body: some View {
+        if stacked {
+            HStack {
+                Label("Upscaling", systemImage: "arrow.up.left.and.arrow.down.right")
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Spacer(minLength: 4)
+                Menu {
+                    picker.labelsHidden().pickerStyle(.inline)
+                } label: {
+                    HStack(spacing: 2) {
+                        Text(currentTitle).lineLimit(1).truncationMode(.tail)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                    }
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: 110, alignment: .trailing)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+            }
+            .help(helpText)
+        } else {
+            picker
+                .help(helpText)
+        }
+    }
+
+    /// The name of the current choice, as the menu shows it.
+    private var currentTitle: String {
+        switch library.spineUpscaleMode {
+        case .off: String(localized: "Off")
+        case let .lanczos(factor): "Lanczos \(factor)x"
+        case let .model(id): UpscaleModelCatalog.models.first { $0.id == id }?.name ?? id
+        }
+    }
+
+    private var helpText: LocalizedStringKey {
+        "Sharpen the pages of Spine wallpapers. The models and the other options are in the settings."
+    }
+
+    private var picker: some View {
+        Picker(selection: Binding(
+            get: { library.spineUpscaleMode },
+            set: { library.setSpineUpscaleMode($0) }
+        )) {
+            Text("Off").tag(SpineUpscaleMode.off)
+            Text("Lanczos 2x").tag(SpineUpscaleMode.lanczos(2))
+            Text("Lanczos 4x").tag(SpineUpscaleMode.lanczos(4))
+            ForEach(UpscaleModelCatalog.models.filter { modelStore.isInstalled($0) }) { model in
+                Text("\(model.name) (4x)").tag(SpineUpscaleMode.model(model.id))
+            }
+        } label: {
+            Text("Upscaling")
+        }
     }
 }
 
@@ -242,17 +314,7 @@ private struct SpineSettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                Picker("Upscaling", selection: Binding(
-                    get: { library.spineUpscaleMode },
-                    set: { library.setSpineUpscaleMode($0) }
-                )) {
-                    Text("Off").tag(SpineUpscaleMode.off)
-                    Text("Lanczos 2x").tag(SpineUpscaleMode.lanczos(2))
-                    Text("Lanczos 4x").tag(SpineUpscaleMode.lanczos(4))
-                    ForEach(UpscaleModelCatalog.models.filter { modelStore.isInstalled($0) }) { model in
-                        Text("\(model.name) (4x)").tag(SpineUpscaleMode.model(model.id))
-                    }
-                }
+                UpscaleModePicker(library: library)
                 Picker("Model processor", selection: Binding(
                     get: { library.spineUpscaleComputeUnits },
                     set: { library.setSpineUpscaleComputeUnits($0) }
@@ -380,5 +442,25 @@ private struct UpscaleModelRow: View {
                 Button("Download") { store.install(model) }
             }
         }
+    }
+}
+
+/// Settings tab for the tools that help find problems.
+struct DebugSettingsView: View {
+    @ObservedObject var library: WallpaperLibrary
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Debug overlay", isOn: Binding(
+                    get: { library.spineDebugMode },
+                    set: { library.setSpineDebugMode($0) }
+                ))
+                Text("Shows the outlines of interaction areas and the tracking targets on the desktop.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
     }
 }

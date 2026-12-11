@@ -42,7 +42,7 @@ final class SpineViewSettingsTests: XCTestCase {
                 animation: "",
                 showsPointerMarker: false,
                 debugOverlayEnabled: false,
-                lobbyProfile: nil,
+                interaction: nil,
                 backgroundAtlasURL: nil
             )
             let views = spineViews(in: runtime.view)

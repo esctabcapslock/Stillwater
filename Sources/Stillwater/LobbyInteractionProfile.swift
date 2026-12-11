@@ -387,11 +387,11 @@ struct LobbyInteractionProfile {
         )
     }
 
-    private static let referenceCameraHeight: CGFloat = 1440
+    static let referenceCameraHeight: CGFloat = 1440
 
     /// Finds the skeleton root transform by its exported name. A few rigs export a background name that
     /// differs from the bone name, so fall back to the bone chain's `_home` root.
-    private func skeletonRootTransform(named name: String) -> TransformRecord? {
+    func skeletonRootTransform(named name: String) -> TransformRecord? {
         let exact = dragRigs.lazy
             .flatMap { ($0.boneChain ?? []) + ($0.gameObjectChain ?? []) }
             .first { $0.name == name }
@@ -461,38 +461,6 @@ struct LobbyInteractionProfile {
     var idleAnimationName: String? {
         defaultAnimationSequence?.idle.clipName
             ?? clips.values.first(where: { $0.isTrackMainIdle && $0.loop != 0 })?.clipName
-    }
-
-    func details(directoryName: String, fileNames: [String]) -> InteractionProfileDetails {
-        InteractionProfileDetails(
-            directoryName: directoryName,
-            fileNames: fileNames,
-            rigCount: dragRigs.count,
-            rigs: dragRigs.map { rig in
-                InteractionRigDetails(
-                    objectName: rig.gameObject,
-                    boneName: rig.bone,
-                    colliderWidth: rig.boxCollider.x,
-                    colliderHeight: rig.boxCollider.y,
-                    colliderScaleFactor: rig.colliderScaleFactor,
-                    colliderCenter: rig.boxColliderCenter.map {
-                        String(format: "%.1f, %.1f", $0.x, $0.y)
-                    },
-                    colliderState: rig.boxColliderDetail.map {
-                        "\($0.enabled ? "Enabled" : "Disabled") · \($0.isTrigger ? "Trigger" : "Solid")"
-                    },
-                    gameObjectActive: rig.gameObjectActive,
-                    hasColliderTransform: rig.hasExactColliderTransform,
-                    gameObjectTransformCount: rig.gameObjectChain?.count ?? 0,
-                    widgetSummary: rig.uiWidget.map {
-                        String(format: "%.0f × %.0f / %d / %d", $0.width, $0.height, $0.pivot, $0.depth)
-                    },
-                    pressClip: clip(for: rig.ingClipRef)?.clipName,
-                    releaseClip: clip(for: rig.endClipRef)?.clipName
-                )
-            },
-            clipCount: clips.count
-        )
     }
 }
 

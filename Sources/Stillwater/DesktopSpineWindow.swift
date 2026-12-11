@@ -15,7 +15,7 @@ protocol SpineRuntimeAdapter {
     func loadAssets(
         atlasURL: URL,
         skeletonURL: URL,
-        lobbyProfile: LobbyInteractionProfile?,
+        interaction: StillwaterInteraction?,
         backgroundAtlasURL: URL?
     ) async throws -> SpineRuntimeAssets
 
@@ -28,7 +28,8 @@ protocol SpineRuntimeAdapter {
         animation: String,
         showsPointerMarker: Bool,
         debugOverlayEnabled: Bool,
-        lobbyProfile: LobbyInteractionProfile?
+        interaction: StillwaterInteraction?,
+        audio: InteractionAudio?
     ) throws -> SpineRuntimeView
 }
 
@@ -42,13 +43,13 @@ extension SpineRuntimeAdapter {
         animation: String = "",
         showsPointerMarker: Bool = false,
         debugOverlayEnabled: Bool = false,
-        lobbyProfile: LobbyInteractionProfile? = nil,
+        interaction: StillwaterInteraction? = nil,
         backgroundAtlasURL: URL? = nil
     ) async throws -> SpineRuntimeView {
         let assets = try await loadAssets(
             atlasURL: atlasURL,
             skeletonURL: skeletonURL,
-            lobbyProfile: lobbyProfile,
+            interaction: interaction,
             backgroundAtlasURL: backgroundAtlasURL
         )
         return try makeView(
@@ -59,7 +60,8 @@ extension SpineRuntimeAdapter {
             animation: animation,
             showsPointerMarker: showsPointerMarker,
             debugOverlayEnabled: debugOverlayEnabled,
-            lobbyProfile: lobbyProfile
+            interaction: interaction,
+            audio: nil
         )
     }
 }
@@ -110,39 +112,6 @@ enum SpineRuntimeRegistry {
                 userFacingMessage: "This Spine export version is not supported."
             )
         }
-    }
-}
-
-/// Where a dragged rig bone heads, in its parent's local space (the profile stores positions in units of 100).
-enum SpineDragRigFollow {
-    /// `toParentLocal` converts a skeleton point into the parent bone's space; nil for a root bone.
-    static func targetLocal(
-        pointer: CGPoint,
-        dragOrigin: CGPoint?,
-        rig: LobbyInteractionProfile.DragRig,
-        toParentLocal: ((CGPoint) -> CGPoint)?
-    ) -> CGPoint {
-        let pointerLocal = toParentLocal?(pointer) ?? pointer
-        let originLocal = dragOrigin.map { toParentLocal?($0) ?? $0 } ?? pointerLocal
-        if rig.gameObject.lowercased().contains("eye") {
-            // The eye point itself follows the pointer; there is no drag-start delta.
-            return CGPoint(
-                x: min(rig.maxLocalPos.x, max(rig.minLocalPos.x, pointerLocal.x / 100)) * 100,
-                y: min(rig.maxLocalPos.y, max(rig.minLocalPos.y, pointerLocal.y / 100)) * 100
-            )
-        }
-        let deltaX = (pointerLocal.x - originLocal.x) / 100
-        let deltaY = (pointerLocal.y - originLocal.y) / 100
-        return CGPoint(
-            x: min(
-                rig.maxLocalPos.x,
-                max(rig.minLocalPos.x, rig.origLocalPos.x + deltaX + rig.boneCenterOffset.x)
-            ) * 100,
-            y: min(
-                rig.maxLocalPos.y,
-                max(rig.minLocalPos.y, rig.origLocalPos.y + deltaY + rig.boneCenterOffset.y)
-            ) * 100
-        )
     }
 }
 

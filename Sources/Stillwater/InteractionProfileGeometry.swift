@@ -76,32 +76,3 @@ extension LobbyInteractionProfile.TransformRecord {
         return CGPoint(x: rotatedX / localScale.x, y: rotatedY / localScale.y)
     }
 }
-
-struct InteractionProfileDetails {
-    let directoryName: String
-    let fileNames: [String]
-    let rigCount: Int
-    let rigs: [InteractionRigDetails]
-    let clipCount: Int
-
-    var hasCompleteColliderTransforms: Bool {
-        rigs.allSatisfy(\.hasColliderTransform)
-    }
-}
-
-struct InteractionRigDetails: Identifiable {
-    var id: String { "\(objectName):\(boneName)" }
-    let objectName: String
-    let boneName: String
-    let colliderWidth: Double
-    let colliderHeight: Double
-    let colliderScaleFactor: Double
-    let colliderCenter: String?
-    let colliderState: String?
-    let gameObjectActive: Bool?
-    let hasColliderTransform: Bool
-    let gameObjectTransformCount: Int
-    let widgetSummary: String?
-    let pressClip: String?
-    let releaseClip: String?
-}

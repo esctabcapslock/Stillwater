@@ -6,6 +6,9 @@ final class DesktopWallpaperManager {
     var windows: [NSScreen: NSWindow] = [:]
     private var activeURLs: [(url: URL, scoped: Bool)] = []
     var pendingSpineLoadID: UUID?
+    var pausedBeforeBossKey = false
+    /// Plays the sounds of the interaction file for every display.
+    let audio = InteractionAudio()
     var onPlaybackError: ((Error) -> Void)?
     var onUpscaleStatus: ((SpineUpscaleStatus) -> Void)?
     var upscaleCancellation: UpscaleCancellation?
@@ -192,7 +195,7 @@ final class DesktopWallpaperManager {
         atlasURL: URL,
         animation: String = "",
         placement: SpinePlacement,
-        lobbyProfile: LobbyInteractionProfile? = nil
+        interaction: StillwaterInteraction? = nil
     ) {
         activeSpinePlacement = placement
         isPlaybackPaused = false
@@ -216,7 +219,7 @@ final class DesktopWallpaperManager {
                 atlasURL: atlasURL,
                 placement: placement,
                 animation: animation,
-                lobbyProfile: lobbyProfile,
+                interaction: interaction,
                 requestID: requestID
             )
         }
@@ -261,6 +264,7 @@ final class DesktopWallpaperManager {
     }
 
     private func stopActiveAccess() {
+        audio.stopAll()
         for access in activeURLs where access.scoped {
             access.url.stopAccessingSecurityScopedResource()
         }
@@ -337,7 +341,7 @@ extension DesktopWallpaperManager {
         atlasURL: URL,
         placement: SpinePlacement,
         animation: String,
-        lobbyProfile: LobbyInteractionProfile?,
+        interaction: StillwaterInteraction?,
         requestID: UUID
     ) async {
         var runtimeVersion: String?
@@ -349,12 +353,12 @@ extension DesktopWallpaperManager {
                 skeletonURL: skeletonURL,
                 placement: placement,
                 animation: animation,
-                lobbyProfile: lobbyProfile,
+                interaction: interaction,
                 requestID: requestID
             )
             // Only the desktop window uses upscaled pages; previews and thumbnails stay small and cheap.
             // The background skeleton, when there is one, gets the same treatment.
-            let backgroundAtlas = lobbyProfile?.backgroundFiles(besides: skeletonURL)?.atlas
+            let backgroundAtlas = interaction?.backgroundFiles(besides: skeletonURL)?.atlas
             let atlasURLs = [atlasURL] + [backgroundAtlas].compactMap { $0 }
             let cached = cachedUpscale(for: atlasURLs)
             if SpineRenderingSettings.upscaleMode != .off, cached == nil {
@@ -401,9 +405,22 @@ extension DesktopWallpaperManager {
         }
     }
 
+    /// Hides the wallpaper windows and silences them, or shows them again the way they were.
+    func setHiddenByBossKey(_ hidden: Bool) {
+        if hidden {
+            pausedBeforeBossKey = isPlaybackPaused
+            setPlaybackPaused(true)
+            windows.values.forEach { $0.orderOut(nil) }
+        } else {
+            windows.values.forEach { $0.orderFrontRegardless() }
+            setPlaybackPaused(pausedBeforeBossKey)
+        }
+    }
+
     /// Pauses or resumes the video or Spine animation on every display.
     func setPlaybackPaused(_ paused: Bool) {
         isPlaybackPaused = paused
+        audio.setPaused(paused)
         applyPlaybackPause()
     }
 
@@ -419,7 +436,7 @@ extension DesktopWallpaperManager {
         let skeletonURL: URL
         let placement: SpinePlacement
         let animation: String
-        let lobbyProfile: LobbyInteractionProfile?
+        let interaction: StillwaterInteraction?
         let requestID: UUID
     }
 
@@ -433,7 +450,7 @@ extension DesktopWallpaperManager {
         let assets = try await request.adapter.loadAssets(
             atlasURL: atlasURL,
             skeletonURL: request.skeletonURL,
-            lobbyProfile: request.lobbyProfile,
+            interaction: request.interaction,
             backgroundAtlasURL: backgroundAtlasURL
         )
         guard pendingSpineLoadID == request.requestID else { return nil }
@@ -447,7 +464,8 @@ extension DesktopWallpaperManager {
                 animation: request.animation,
                 showsPointerMarker: spineDebugMode,
                 debugOverlayEnabled: spineDebugMode,
-                lobbyProfile: request.lobbyProfile
+                interaction: request.interaction,
+                audio: audio
             )
             let window = DesktopSpineWindow(screen: screen, content: runtimeView.view)
             window.ignoresMouseEvents = true

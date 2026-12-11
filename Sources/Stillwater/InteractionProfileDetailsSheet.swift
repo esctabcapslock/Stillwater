@@ -1,5 +1,52 @@
 import SwiftUI
 
+/// What the details sheet shows about an interaction file.
+struct InteractionProfileDetails {
+    struct Entry: Identifiable {
+        let id: String
+        let area: String
+        let events: [String]
+    }
+
+    let fileName: String
+    let start: [String]
+    let entries: [Entry]
+    let warnings: [String]
+}
+
+extension StillwaterInteraction {
+    func details(fileName: String) -> InteractionProfileDetails {
+        InteractionProfileDetails(
+            fileName: fileName,
+            start: start.map(\.summary),
+            entries: interactions.map { interaction in
+                let area = interaction.area.map {
+                    "\($0.polygon.count) points · depth \($0.depth)"
+                } ?? String(localized: "No hit area")
+                let hold = interaction.holdDelay > 0 ? " · hold \(interaction.holdDelay)s" : ""
+                return InteractionProfileDetails.Entry(
+                    id: interaction.id,
+                    area: area + hold + (interaction.enabled ? "" : " · disabled"),
+                    events: interaction.events.map { "\($0.type.rawValue) → \($0.action.summary)" }
+                )
+            },
+            warnings: warnings
+        )
+    }
+}
+
+private extension InteractionAction {
+    var summary: String {
+        let suffix = lock ? " · lock" : ""
+        switch kind {
+        case let .play(play): return "play \(play.clip) (track \(play.track))" + suffix
+        case let .sound(sound): return "sound \(sound.file)" + suffix
+        case let .follow(follow): return "follow \(follow.bone) (\(follow.mode.rawValue))" + suffix
+        case let .cycle(cycle): return "cycle of \(cycle.items.count)" + suffix
+        }
+    }
+}
+
 struct InteractionProfileDetailsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -9,119 +56,48 @@ struct InteractionProfileDetailsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Interaction Spine data")
+                Text("Interaction data")
                     .font(.title2.weight(.semibold))
                 Spacer()
-                Label(
-                    profileStatus,
-                    systemImage: statusSymbol
-                )
-                .foregroundStyle(statusColor)
+                Label(status, systemImage: symbol)
+                    .foregroundStyle(color)
             }
             if let details {
-                Text("Folder: \(details.directoryName)")
-                Text("Enabled drag rigs: \(details.rigCount) · Clip records: \(details.clipCount)")
+                Text("File: \(details.fileName)")
+                Text("Interactions: \(details.entries.count)")
                     .foregroundStyle(.secondary)
                 Divider()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        ForEach(details.rigs) { rig in
+                        if !details.start.isEmpty {
+                            Text("Start").font(.headline)
+                            ForEach(details.start, id: \.self) { Text($0).font(.caption.monospaced()) }
+                            Divider()
+                        }
+                        ForEach(details.entries) { entry in
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("\(rig.objectName) · \(rig.boneName)")
-                                    .font(.headline)
-                                LabeledContent(
-                                    String(localized: "Collider width (profile units)"),
-                                    value: String(format: "%.1f", rig.colliderWidth)
-                                )
-                                LabeledContent(
-                                    String(localized: "Collider height (profile units)"),
-                                    value: String(format: "%.1f", rig.colliderHeight)
-                                )
-                                LabeledContent(
-                                    String(localized: "Collider transform scale"),
-                                    value: String(format: "%.3f×", rig.colliderScaleFactor)
-                                )
-                                if let colliderCenter = rig.colliderCenter {
-                                    LabeledContent(
-                                        String(localized: "Collider center (profile units)"),
-                                        value: colliderCenter
-                                    )
+                                Text(entry.id).font(.headline)
+                                Text(entry.area).font(.caption).foregroundStyle(.secondary)
+                                ForEach(Array(entry.events.enumerated()), id: \.offset) { _, event in
+                                    Text(event).font(.caption.monospaced())
                                 }
-                                if let colliderState = rig.colliderState {
-                                    LabeledContent(
-                                        String(localized: "Collider state"),
-                                        value: colliderState
-                                    )
-                                }
-                                if let gameObjectActive = rig.gameObjectActive {
-                                    LabeledContent(
-                                        String(localized: "GameObject active"),
-                                        value: gameObjectActive ? "Yes" : "No"
-                                    )
-                                }
-                                if let widgetSummary = rig.widgetSummary {
-                                    LabeledContent(
-                                        String(localized: "UI widget size / pivot / depth"),
-                                        value: widgetSummary
-                                    )
-                                }
-                                LabeledContent(
-                                    String(localized: "GameObject transform levels"),
-                                    value: String(rig.gameObjectTransformCount)
-                                )
-                                if !rig.hasColliderTransform {
-                                    Label(
-                                        "Collider GameObject transform missing",
-                                        systemImage: "exclamationmark.triangle.fill"
-                                    )
-                                    .foregroundStyle(.orange)
-                                }
-                                LabeledContent("Press clip", value: rig.pressClip ?? "Unresolved")
-                                LabeledContent("Release clip", value: rig.releaseClip ?? "Unresolved")
                             }
                             Divider()
                         }
-                        Text("Files")
-                            .font(.headline)
-                        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
-                            GridRow {
-                                Text("Field").font(.caption.weight(.semibold))
-                                Text("Meaning").font(.caption.weight(.semibold))
-                                Text("Used by").font(.caption.weight(.semibold))
+                        if !details.warnings.isEmpty {
+                            Text("Skipped").font(.headline)
+                            ForEach(details.warnings, id: \.self) {
+                                Label($0, systemImage: "exclamationmark.triangle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
                             }
-                            profileField("boxCollider", "Collider width and height", "Pointer hit area")
-                            profileField(
-                                "boxColliderCenter",
-                                "Collider center in object coordinates",
-                                "Hit area position"
-                            )
-                            profileField("gameObjectChain", "Object parent transforms", "Collider transform")
-                            profileField("boneChain", "Bone parent transforms", "Map collider to Spine")
-                            profileField("bone", "Target bone", "Collider center and hit region")
-                            profileField("localPosition", "Parent-relative position", "Transform chain")
-                            profileField("localRotation", "Parent-relative rotation", "Transform chain")
-                            profileField("localScale", "Parent-relative scale", "Transform chain")
-                            profileField("uiWidget", "Width, height, pivot, depth", "UI metadata")
-                            profileField("origLocalPos", "Bone rest position", "Drag return position")
-                            profileField("min/maxLocalPos", "Allowed local movement range", "Drag clamp")
-                            profileField("followDragSpeed01", "Follow speed while held", "Drag movement")
-                            profileField("followReleaseSpeed01", "Return speed after release", "Drag return")
-                            profileField("triggerDelay", "Press delay in seconds", "Press animation")
-                            profileField(
-                                "ingClipRef/endClipRef",
-                                "Press and release clip references",
-                                "Animation lookup"
-                            )
-                        }
-                        ForEach(details.fileNames, id: \.self) { name in
-                            Text(name).font(.caption.monospaced())
                         }
                     }
                 }
             } else {
-                Text(error ?? "The interaction profile could not be read.")
+                Text(error ?? "The interaction data could not be read.")
                     .foregroundStyle(.secondary)
-                Text("Expected DragIK_*.json profile files in the skeleton folder or a matching data folder.")
+                Text("Expected a .stillwater.json file beside the skeleton, or an exported lobby folder nearby.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -134,29 +110,13 @@ struct InteractionProfileDetailsSheet: View {
         .padding(22)
     }
 
-    private var profileStatus: String {
+    private var isClean: Bool { details?.warnings.isEmpty == true }
+
+    private var status: String {
         guard let details else { return "Not loaded" }
-        return details.hasCompleteColliderTransforms ? "Profile loaded" : "Profile incomplete"
+        return details.warnings.isEmpty ? "Loaded" : "Loaded with skipped entries"
     }
 
-    private func profileField(_ name: String, _ meaning: String, _ usage: String) -> some View {
-        GridRow {
-            Text(name).font(.caption.monospaced())
-            Text(String(localized: String.LocalizationValue(meaning)))
-                .font(.caption)
-            Text(String(localized: String.LocalizationValue(usage)))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var statusSymbol: String {
-        guard let details, details.hasCompleteColliderTransforms else { return "exclamationmark.triangle" }
-        return "checkmark.circle.fill"
-    }
-
-    private var statusColor: Color {
-        guard let details, details.hasCompleteColliderTransforms else { return .orange }
-        return .green
-    }
+    private var symbol: String { isClean ? "checkmark.circle.fill" : "exclamationmark.triangle" }
+    private var color: Color { isClean ? .green : .orange }
 }

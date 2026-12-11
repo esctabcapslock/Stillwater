@@ -48,51 +48,6 @@ enum SpineHeadHitTesting {
         )
     }
 
-    @MainActor
-    static func colliderOverlays(
-        profile: LobbyInteractionProfile,
-        selectedRigID: Int64?,
-        controller: SpineFrameDriver
-    ) -> [SpineColliderDebugShape] {
-        let rigShapes: [SpineColliderDebugShape] = profile.hitPriorityRigs.compactMap { rig in
-            let points = rig.colliderCornersInSkeletonLocal().map {
-                viewPoint(fromSkeletonPoint: $0, controller: controller)
-            }
-            guard points.count == 4 else { return nil }
-            return SpineColliderDebugShape(
-                name: rig.gameObject,
-                points: points,
-                isHit: rig.pathID == selectedRigID,
-                depth: rig.uiWidget?.depth ?? 0
-            )
-        }
-        return rigShapes + bodyTouchOverlays(
-            profile.bodyTouches,
-            destination: profile.hitPriorityRigs.first?.skeletonRootTransformPath ?? [],
-            controller: controller
-        )
-    }
-
-    @MainActor
-    private static func bodyTouchOverlays(
-        _ bodyTouches: [LobbyInteractionProfile.BodyTouch],
-        destination: [LobbyInteractionProfile.TransformRecord],
-        controller: SpineFrameDriver
-    ) -> [SpineColliderDebugShape] {
-        bodyTouches.compactMap { bodyTouch in
-            let points = bodyTouch.colliderCornersInSkeletonLocal(using: destination).map {
-                viewPoint(fromSkeletonPoint: $0, controller: controller)
-            }
-            guard points.count == 4 else { return nil }
-            return SpineColliderDebugShape(
-                name: bodyTouch.gameObject,
-                points: points,
-                isHit: false,
-                depth: bodyTouch.uiWidget.depth
-            )
-        }
-    }
-
     private static func prioritized<Attachment>(_ candidates: [(String, Attachment)]) -> [(String, Attachment)] {
         candidates.sorted { lhs, rhs in
             let lhsName = lhs.0.lowercased()

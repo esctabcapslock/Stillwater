@@ -43,7 +43,7 @@ final class SpineViewLifetimeTests: XCTestCase {
     func testProfileViewsAreFreedAfterPointerInteraction() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let skeleton = environment["SPINE42_SKELETON"], let atlas = environment["SPINE42_ATLAS"],
-              let profile = try? LobbyInteractionProfile.load(
+              let profile = try? StillwaterInteraction.loadResolved(
                   from: URL(fileURLWithPath: skeleton).deletingLastPathComponent()
               )
         else { throw XCTSkip("Set SPINE42_SKELETON and SPINE42_ATLAS to a lobby export folder.") }
@@ -59,7 +59,7 @@ final class SpineViewLifetimeTests: XCTestCase {
         _ adapter: any SpineRuntimeAdapter,
         skeleton: String,
         atlas: String,
-        profile: LobbyInteractionProfile?
+        profile: StillwaterInteraction?
     ) async throws -> Probe {
         let runtime = try await adapter.makeView(
             atlasURL: URL(fileURLWithPath: atlas),
@@ -69,7 +69,7 @@ final class SpineViewLifetimeTests: XCTestCase {
             animation: "",
             showsPointerMarker: true,
             debugOverlayEnabled: true,
-            lobbyProfile: profile,
+            interaction: profile,
             backgroundAtlasURL: nil
         )
         let host = try XCTUnwrap(runtime.view as? SpineInteractionHostView)

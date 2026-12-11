@@ -28,6 +28,13 @@ struct LibraryView: View {
         .searchable(text: $searchText, placement: .toolbar, prompt: "Search")
         .toolbar { toolbarContent }
         .modifier(LibraryDropModifier { library.importDropped($0) })
+        .sheet(isPresented: Binding(
+            get: { !library.missingWallpapers.isEmpty },
+            set: { _ in }
+        )) {
+            MissingWallpapersSheet(library: library)
+                .interactiveDismissDisabled()
+        }
         .alert("Something went wrong", isPresented: Binding(
             get: { library.errorMessage != nil },
             set: { if !$0 { library.errorMessage = nil } }
@@ -49,20 +56,22 @@ struct LibraryView: View {
                 }
             }
             Section("Desktop") {
-                Toggle(isOn: Binding(
+                SidebarSwitchRow(isOn: Binding(
                     get: { library.spineInteractionEnabled },
                     set: { library.setSpineInteractionEnabled($0) }
                 )) {
                     Label("Interaction", systemImage: "hand.draw")
                 }
                 .help("Click and hold on the desktop, then drag to move the Spine target.")
-                Toggle(isOn: Binding(
-                    get: { library.spineDebugMode },
-                    set: { library.setSpineDebugMode($0) }
+                SidebarSwitchRow(isOn: Binding(
+                    get: { library.lockScreenVideoEnabled },
+                    set: { library.setLockScreenVideoEnabled($0) }
                 )) {
-                    Label("Debug Overlay", systemImage: "viewfinder.circle")
+                    Label("Lock Screen", systemImage: "lock.display")
                 }
-                .help("Show Spine collider outlines and tracking targets.")
+                .help("Play the active wallpaper on the lock screen. Details are in the settings.")
+                UpscaleModePicker(library: library, stacked: true)
+                BossKeySidebarControls(library: library)
                 Button {
                     library.exportDebugCapture()
                 } label: {
@@ -72,6 +81,7 @@ struct LibraryView: View {
                 .disabled(library.activeWallpaperID == nil)
                 .help("Save a full-size PNG of the active Spine wallpaper, including debug overlays.")
             }
+            .labelStyle(SidebarRowLabelStyle())
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -235,6 +245,7 @@ struct LibraryView: View {
         WallpaperInspector(
             wallpaper: wallpaper,
             interactionProfileDetails: { library.interactionProfileDetails(for: wallpaper) },
+            sourceFiles: { library.sourceFiles(for: wallpaper) },
             updateAnimation: { library.updateSpineAnimation(for: wallpaper, animation: $0) },
             updatePlacement: { animation, scale, offsetX, offsetY in
                 library.updateSpinePlacement(

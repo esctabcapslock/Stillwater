@@ -12,7 +12,7 @@ final class SpineSharedAssetTests: XCTestCase {
     private struct Files {
         var skeleton: URL
         var atlas: URL
-        var profile: LobbyInteractionProfile
+        var profile: StillwaterInteraction
     }
 
     private struct Built {
@@ -26,7 +26,7 @@ final class SpineSharedAssetTests: XCTestCase {
     private func files() throws -> Files {
         let environment = ProcessInfo.processInfo.environment
         guard let skeleton = environment["SPINE42_SKELETON"], let atlas = environment["SPINE42_ATLAS"],
-              let profile = try? LobbyInteractionProfile.load(
+              let profile = try? StillwaterInteraction.loadResolved(
                   from: URL(fileURLWithPath: skeleton).deletingLastPathComponent()
               )
         else { throw XCTSkip("Set SPINE42_SKELETON and SPINE42_ATLAS to a lobby export folder.") }
@@ -46,7 +46,8 @@ final class SpineSharedAssetTests: XCTestCase {
             animation: "",
             showsPointerMarker: false,
             debugOverlayEnabled: false,
-            lobbyProfile: files.profile
+            interaction: files.profile,
+            audio: nil
         )
         let host = try XCTUnwrap(runtime.view as? SpineInteractionHostView)
         return try Built(runtime: runtime, host: host, metal: XCTUnwrap(metalView(in: host)))
@@ -76,7 +77,7 @@ final class SpineSharedAssetTests: XCTestCase {
         let adapter = Spine42RuntimeAdapter()
         let baseline = gpuMiB()
         let assets = try await adapter.loadAssets(
-            atlasURL: files.atlas, skeletonURL: files.skeleton, lobbyProfile: files.profile, backgroundAtlasURL: nil
+            atlasURL: files.atlas, skeletonURL: files.skeleton, interaction: files.profile, backgroundAtlasURL: nil
         )
         let loaded = gpuMiB()
         let wide = CGSize(width: 1600, height: 900)
@@ -105,9 +106,12 @@ final class SpineSharedAssetTests: XCTestCase {
         let firstTime = try XCTUnwrap(first.host.playback?.position()).time
         let secondTime = try XCTUnwrap(second.host.playback?.position()).time
         XCTAssertGreaterThan(firstTime, secondTime + 0.2)
-        let rig = try XCTUnwrap(files.profile.hitPriorityRigs.first)
-        let corners = rig.colliderCornersInSkeletonLocal()
-        let center = CGPoint(x: corners.map(\.x).reduce(0, +) / 4, y: corners.map(\.y).reduce(0, +) / 4)
+        let area = try XCTUnwrap(files.profile.interactions.compactMap(\.area).first)
+        let count = Double(area.polygon.count)
+        let center = CGPoint(
+            x: area.polygon.map(\.x).reduce(0, +) / count,
+            y: area.polygon.map(\.y).reduce(0, +) / count
+        )
         first.host.onPointerMove?(first.metal.controller.viewPoint(fromSkeleton: center), true)
         frames(2, of: first, viewport: wide)
         frames(2, of: second, viewport: tall)
@@ -127,7 +131,7 @@ final class SpineSharedAssetTests: XCTestCase {
             skeletonURL: files.skeleton,
             placement: SpinePlacement(),
             animation: "",
-            lobbyProfile: files.profile,
+            interaction: files.profile,
             requestID: UUID()
         )
         manager.pendingSpineLoadID = request.requestID

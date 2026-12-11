@@ -4,6 +4,7 @@ import SwiftUI
 struct WallpaperInspector: View {
     let wallpaper: Wallpaper
     let interactionProfileDetails: () -> (details: InteractionProfileDetails?, error: String?)
+    let sourceFiles: () -> [WallpaperSourceFile]
     let updateAnimation: (String) -> Void
     let updatePlacement: (String, Double, Double, Double) -> Void
     let updateSettings: (Bool?, Bool?) -> Void
@@ -29,6 +30,8 @@ struct WallpaperInspector: View {
                     } else {
                         spineSettings
                     }
+                    Divider()
+                    WallpaperSourceSection(files: sourceFiles())
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)

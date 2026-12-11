@@ -187,6 +187,8 @@ final class WallpaperLibrary: ObservableObject {
     @Published private(set) var spineUpscaleMode = SpineRenderingSettings.upscaleMode
     @Published private(set) var spineUpscaleStatus = SpineUpscaleStatus.off
     @Published private(set) var thumbnailGeneration = 0
+    /// Entries whose files are gone and that the person has not yet decided on.
+    @Published private(set) var missingWallpapers: [Wallpaper] = []
     @Published private(set) var spineFrameRate = SpineRenderingSettings.frameRate
     @Published private(set) var spineUpscaleComputeUnits = SpineRenderingSettings.upscaleComputeUnits
     @Published private(set) var spineCoverageLimitEnabled = SpineRenderingSettings.coverageLimitEnabled
@@ -196,10 +198,13 @@ final class WallpaperLibrary: ObservableObject {
     @Published private(set) var spineUpscaleProgressive = SpineRenderingSettings.upscaleProgressive
     @Published private(set) var lockScreenVideoEnabled = UserDefaults.standard.bool(forKey: lockScreenVideoKey)
     @Published private(set) var lockScreenStatus = LockScreenStatus.off
+    /// True while the boss key has hidden the wallpaper and the lock screen video.
+    @Published var isBossKeyActive = false
+    private(set) lazy var bossKeyMonitor = BossKeyMonitor { [weak self] in self?.toggleBossKey() }
     @Published var errorMessage: String?
 
     private let storageURL: URL
-    private let desktopManager = DesktopWallpaperManager()
+    let desktopManager = DesktopWallpaperManager()
     private static let lockScreenVideoKey = "Stillwater.lockScreenVideo"
     private let lockScreenService = LockScreenVideoService()
     private var lockScreenTask: Task<Void, Never>?
@@ -221,6 +226,7 @@ final class WallpaperLibrary: ObservableObject {
         storageURL = directory.appendingPathComponent("Library.json")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         desktopManager.setSpineDebugMode(spineDebugMode)
+        refreshBossKey()
         desktopManager.onUpscaleStatus = { [weak self] status in
             self?.spineUpscaleStatus = status
             self?.upscaleStatusChanged(status)
@@ -275,7 +281,7 @@ final class WallpaperLibrary: ObservableObject {
     private func idleAnimationName(for wallpaper: Wallpaper) -> String? {
         guard let profileBookmark = wallpaper.lobbyProfileBookmark,
               let profileURL = try? resolveBookmark(profileBookmark),
-              let profile = try? LobbyInteractionProfile.load(from: profileURL)
+              let profile = try? StillwaterInteraction.loadResolved(from: profileURL)
         else { return nil }
         return profile.idleAnimationName
     }
@@ -285,7 +291,44 @@ final class WallpaperLibrary: ObservableObject {
     /// The wallpaper applied last time, or the newest one when nothing was remembered.
     private var startupWallpaper: Wallpaper? {
         let remembered = UserDefaults.standard.string(forKey: Self.lastAppliedKey).flatMap(UUID.init(uuidString:))
-        return wallpapers.first { $0.id == remembered } ?? wallpapers.first
+        let available = wallpapers.filter { !isSourceMissing($0) }
+        return available.first { $0.id == remembered } ?? available.first
+    }
+
+    // MARK: - Missing files
+
+    private static let keptMissingKey = "Stillwater.keptMissingWallpapers"
+
+    /// True when a file the wallpaper plays can no longer be found.
+    func isSourceMissing(_ wallpaper: Wallpaper) -> Bool {
+        func gone(_ bookmark: Data?) -> Bool {
+            guard let bookmark else { return false }
+            guard let url = try? resolveBookmark(bookmark) else { return true }
+            return !FileManager.default.fileExists(atPath: url.path)
+        }
+        return gone(wallpaper.bookmark) || (wallpaper.kind.isSpine && gone(wallpaper.atlasBookmark))
+    }
+
+    /// Lists the entries with missing files that nobody has chosen to keep yet.
+    private func scanForMissingWallpapers() {
+        let defaults = UserDefaults.standard
+        let kept = Set((defaults.stringArray(forKey: Self.keptMissingKey) ?? []).compactMap(UUID.init(uuidString:)))
+        let missing = wallpapers.filter { !temporaryCaptureWallpaperIDs.contains($0.id) && isSourceMissing($0) }
+        // A kept entry whose files came back is asked about again if they ever go missing later.
+        let stillKept = kept.intersection(missing.map(\.id))
+        defaults.set(stillKept.map(\.uuidString), forKey: Self.keptMissingKey)
+        missingWallpapers = missing.filter { !stillKept.contains($0.id) }
+    }
+
+    /// Removes the chosen entries and keeps the other missing ones, which are not asked about again.
+    func resolveMissingWallpapers(removing ids: Set<UUID>) {
+        let defaults = UserDefaults.standard
+        let keptNow = missingWallpapers.map(\.id).filter { !ids.contains($0) }
+        let kept = Set((defaults.stringArray(forKey: Self.keptMissingKey) ?? []).compactMap(UUID.init(uuidString:)))
+        defaults.set(kept.union(keptNow).map(\.uuidString), forKey: Self.keptMissingKey)
+        missingWallpapers = []
+        for wallpaper in wallpapers where ids.contains(wallpaper.id) { remove(wallpaper) }
+        if activeWallpaperID == nil, let startup = startupWallpaper { apply(startup) }
     }
 
     func startIfNeeded() {
@@ -328,6 +371,7 @@ final class WallpaperLibrary: ObservableObject {
             }
             return
         }
+        scanForMissingWallpapers()
         if let startup = startupWallpaper {
             apply(startup)
         }
@@ -445,7 +489,7 @@ final class WallpaperLibrary: ObservableObject {
         do {
             var wallpaper = try makeInteractionWallpaper(from: directory)
             let profileURL = wallpaper.lobbyProfileBookmark.flatMap { try? resolveBookmark($0) }
-            let profile = profileURL.flatMap { try? LobbyInteractionProfile.load(from: $0) }
+            let profile = profileURL.flatMap { try? StillwaterInteraction.loadResolved(from: $0) }
             let idleAnimation = profile?.idleAnimationName
             if let idleAnimation {
                 wallpaper.spineAnimation = idleAnimation
@@ -475,7 +519,7 @@ final class WallpaperLibrary: ObservableObject {
                       && $0.deletingPathExtension().lastPathComponent
                       == skeletonURL.deletingPathExtension().lastPathComponent
               }),
-              let profileURL = LobbyInteractionProfile.discover(for: skeletonURL)
+              let profileURL = InteractionDiscovery.find(for: skeletonURL)
         else { throw CocoaError(.fileReadCorruptFile) }
         return try Wallpaper(skeletonURL: skeletonURL, atlasURL: atlasURL, lobbyProfileURL: profileURL)
     }
@@ -488,7 +532,7 @@ final class WallpaperLibrary: ObservableObject {
 
     private func interactionBatchCandidates() -> [URL] {
         let sampleRoot = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-            .appendingPathComponent("data", isDirectory: true)
+            .appendingPathComponent("data/legacy", isDirectory: true)
         let folders = (try? FileManager.default.contentsOfDirectory(
             at: sampleRoot,
             includingPropertiesForKeys: [.isDirectoryKey],
@@ -514,7 +558,7 @@ final class WallpaperLibrary: ObservableObject {
                           && $0.deletingPathExtension().lastPathComponent
                           == skeletonURL.deletingPathExtension().lastPathComponent
                   }),
-                  LobbyInteractionProfile.discover(for: skeletonURL) != nil,
+                  InteractionDiscovery.find(for: skeletonURL) != nil,
                   seen.insert(folder.standardizedFileURL.path).inserted else { continue }
             samples.append(folder)
             if samples.count == 5 { return samples }
@@ -704,7 +748,7 @@ final class WallpaperLibrary: ObservableObject {
                     errorMessage = "No .atlas file was found beside \(skeletonURL.lastPathComponent)."
                     continue
                 }
-                let profileURL = LobbyInteractionProfile.discover(for: skeletonURL)
+                let profileURL = InteractionDiscovery.prepare(for: skeletonURL)
                 let wallpaper = try Wallpaper(
                     skeletonURL: skeletonURL,
                     atlasURL: atlasURL,
@@ -797,7 +841,7 @@ final class WallpaperLibrary: ObservableObject {
         for wallpaper: Wallpaper, skeleton: URL, atlas: URL
     ) -> (urls: [URL], pending: Bool) {
         let profile = wallpaper.kind == .interactionSpine
-            ? ((try? loadLobbyInteractionProfile(bookmark: wallpaper.lobbyProfileBookmark)) ?? nil)
+            ? ((try? loadInteraction(bookmark: wallpaper.lobbyProfileBookmark)) ?? nil)
             : nil
         let background = profile?.backgroundFiles(besides: skeleton)?.atlas
         let originals = [atlas] + [background].compactMap { $0 }
@@ -855,8 +899,8 @@ final class WallpaperLibrary: ObservableObject {
             if atlasAccess { atlasURL.stopAccessingSecurityScopedResource() }
         }
         let adapter = try SpineRuntimeRegistry.adapter(for: skeletonURL)
-        let lobbyProfile = wallpaper.kind == .interactionSpine
-            ? try loadLobbyInteractionProfile(bookmark: wallpaper.lobbyProfileBookmark)
+        let interaction = wallpaper.kind == .interactionSpine
+            ? try loadInteraction(bookmark: wallpaper.lobbyProfileBookmark)
             : nil
         let saved = wallpaper.spinePlacement(for: wallpaper.selectedSpineAnimation)
         let runtimeView = try await adapter.makeView(
@@ -865,7 +909,7 @@ final class WallpaperLibrary: ObservableObject {
             placement: SpinePlacement(scale: saved.scale, offsetX: saved.offsetX, offsetY: saved.offsetY),
             viewportSize: viewport,
             animation: wallpaper.spineAnimation,
-            lobbyProfile: lobbyProfile,
+            interaction: interaction,
             backgroundAtlasURL: pages.count > 1 ? pages[1] : nil
         )
         return runtimeView.view
@@ -881,9 +925,9 @@ final class WallpaperLibrary: ObservableObject {
 
     /// Brings the lock screen video in line with the active wallpaper and the option. Runs one job at a time.
     /// A Spine wallpaper waits for the desktop's upscaling unless `allowOriginalPages` says to go without it.
-    private func syncLockScreen(allowOriginalPages: Bool = false) {
+    func syncLockScreen(allowOriginalPages: Bool = false) {
         let service = lockScreenService
-        guard lockScreenVideoEnabled,
+        guard lockScreenVideoEnabled, !isBossKeyActive,
               let wallpaper = wallpapers.first(where: { $0.id == activeWallpaperID })
         else {
             stopLockScreen(enabled: lockScreenVideoEnabled)
@@ -933,7 +977,7 @@ final class WallpaperLibrary: ObservableObject {
     }
 
     /// Removes the lock screen video: the option is off, or no wallpaper is active.
-    private func stopLockScreen(enabled: Bool) {
+    func stopLockScreen(enabled: Bool) {
         let previous = lockScreenTask
         previous?.cancel()
         lockScreenKey = nil
@@ -947,6 +991,7 @@ final class WallpaperLibrary: ObservableObject {
     }
 
     func apply(_ wallpaper: Wallpaper) {
+        endBossKeyBeforeApplying()
         var resolvedSpineURLs: (skeleton: URL, atlas: URL)?
         do {
             if wallpaper.kind.isSpine {
@@ -956,8 +1001,8 @@ final class WallpaperLibrary: ObservableObject {
                 let skeletonURL = try resolveBookmark(wallpaper.bookmark)
                 let atlasURL = try resolveBookmark(atlasBookmark)
                 resolvedSpineURLs = (skeletonURL, atlasURL)
-                let lobbyProfile = wallpaper.kind == .interactionSpine
-                    ? try loadLobbyInteractionProfile(bookmark: wallpaper.lobbyProfileBookmark)
+                let interaction = wallpaper.kind == .interactionSpine
+                    ? try loadInteraction(bookmark: wallpaper.lobbyProfileBookmark)
                     : nil
                 try SpineFileDiagnostics.validateVersion(at: skeletonURL)
                 let saved = wallpaper.spinePlacement(for: wallpaper.selectedSpineAnimation)
@@ -966,7 +1011,7 @@ final class WallpaperLibrary: ObservableObject {
                     atlasURL: atlasURL,
                     animation: wallpaper.spineAnimation,
                     placement: SpinePlacement(scale: saved.scale, offsetX: saved.offsetX, offsetY: saved.offsetY),
-                    lobbyProfile: lobbyProfile
+                    interaction: interaction
                 )
             } else {
                 let url = try resolveBookmark(wallpaper.bookmark)
@@ -1175,25 +1220,16 @@ final class WallpaperLibrary: ObservableObject {
             defer {
                 if hasSkeletonAccess { skeletonURL.stopAccessingSecurityScopedResource() }
             }
-            let profileURL: URL
-            let bookmarkedProfileURL = wallpaper.lobbyProfileBookmark
-                .flatMap { try? resolveBookmark($0) }
-                .flatMap { LobbyInteractionProfile.hasDragRig(at: $0) ? $0 : nil }
-            if let bookmarkedProfileURL {
-                profileURL = bookmarkedProfileURL
-            } else if let discovered = LobbyInteractionProfile.discover(for: skeletonURL) {
-                profileURL = discovered
-            } else {
-                return (nil, String(localized: "No interaction profile was found nearby."))
+            let bookmarkedURL = wallpaper.lobbyProfileBookmark.flatMap { try? resolveBookmark($0) }
+            guard let profileURL = bookmarkedURL ?? InteractionDiscovery.find(for: skeletonURL) else {
+                return (nil, String(localized: "No interaction file was found nearby."))
             }
             let hasAccess = profileURL.startAccessingSecurityScopedResource()
             defer {
                 if hasAccess { profileURL.stopAccessingSecurityScopedResource() }
             }
-            let profile = try LobbyInteractionProfile.load(from: profileURL)
-            let files = try FileManager.default.contentsOfDirectory(atPath: profileURL.path)
-                .sorted()
-            return (profile.details(directoryName: profileURL.lastPathComponent, fileNames: files), nil)
+            let interaction = try StillwaterInteraction.loadResolved(from: profileURL)
+            return (interaction.details(fileName: profileURL.lastPathComponent), nil)
         } catch {
             return (nil, error.localizedDescription)
         }
@@ -1216,8 +1252,8 @@ final class WallpaperLibrary: ObservableObject {
             let adapter = try SpineRuntimeRegistry.adapter(for: skeletonURL)
             let selectedAnimation = wallpaper.spineAnimation
             var matchesSelectedAnimation = true
-            let lobbyProfile = wallpaper.kind == .interactionSpine
-                ? try loadLobbyInteractionProfile(bookmark: wallpaper.lobbyProfileBookmark)
+            let interaction = wallpaper.kind == .interactionSpine
+                ? try loadInteraction(bookmark: wallpaper.lobbyProfileBookmark)
                 : nil
             let runtimeView = try await adapter.makeView(
                 atlasURL: atlasURL,
@@ -1227,7 +1263,7 @@ final class WallpaperLibrary: ObservableObject {
                 animation: selectedAnimation,
                 showsPointerMarker: spineDebugMode || forceDebug || forcedDebugPreviewIDs.contains(wallpaper.id),
                 debugOverlayEnabled: spineDebugMode || forceDebug || forcedDebugPreviewIDs.contains(wallpaper.id),
-                lobbyProfile: lobbyProfile,
+                interaction: interaction,
                 backgroundAtlasURL: nil
             )
             if let index = wallpapers.firstIndex(where: { $0.id == wallpaper.id }) {
@@ -1300,6 +1336,34 @@ final class WallpaperLibrary: ObservableObject {
         save()
     }
 
+    /// The files a wallpaper plays, for showing where they are.
+    func sourceFiles(for wallpaper: Wallpaper) -> [WallpaperSourceFile] {
+        func file(_ label: String, _ bookmark: Data?) -> WallpaperSourceFile? {
+            guard let bookmark else { return nil }
+            guard let url = try? resolveBookmark(bookmark) else {
+                return WallpaperSourceFile(label: label, url: nil)
+            }
+            return WallpaperSourceFile(label: label, url: url)
+        }
+        if wallpaper.kind.isSpine {
+            return [
+                file(String(localized: "Skeleton"), wallpaper.bookmark),
+                file(String(localized: "Atlas"), wallpaper.atlasBookmark),
+                file(String(localized: "Interaction"), wallpaper.lobbyProfileBookmark)
+            ].compactMap { $0 }
+        }
+        return [file(String(localized: "Video"), wallpaper.bookmark)].compactMap { $0 }
+    }
+
+    /// The audio types the active wallpaper's interaction file defines, for the sound settings.
+    func audioTypesOfActiveWallpaper() -> [AudioTypeDefinition] {
+        guard let wallpaper = wallpapers.first(where: { $0.id == activeWallpaperID }),
+              wallpaper.kind == .interactionSpine,
+              let interaction = try? loadInteraction(bookmark: wallpaper.lobbyProfileBookmark)
+        else { return [] }
+        return interaction.audioTypes
+    }
+
     func resolvedURL(for wallpaper: Wallpaper) -> URL? {
         try? resolveBookmark(wallpaper.bookmark)
     }
@@ -1366,14 +1430,14 @@ final class WallpaperLibrary: ObservableObject {
         }
     }
 
-    private func loadLobbyInteractionProfile(bookmark: Data?) throws -> LobbyInteractionProfile? {
+    private func loadInteraction(bookmark: Data?) throws -> StillwaterInteraction? {
         guard let bookmark else { throw CocoaError(.fileReadCorruptFile) }
         let url = try resolveBookmark(bookmark)
         let hasAccess = url.startAccessingSecurityScopedResource()
         defer {
             if hasAccess { url.stopAccessingSecurityScopedResource() }
         }
-        return try LobbyInteractionProfile.load(from: url)
+        return try StillwaterInteraction.loadResolved(from: url)
     }
 
     private func load() {
@@ -1406,7 +1470,7 @@ final class WallpaperLibrary: ObservableObject {
     }
 
     private func discoveredProfileBookmark(for skeletonURL: URL) -> Data? {
-        guard let profileURL = LobbyInteractionProfile.discover(for: skeletonURL) else { return nil }
+        guard let profileURL = InteractionDiscovery.find(for: skeletonURL) else { return nil }
         return try? Wallpaper.makeProfileBookmark(for: profileURL)
     }
 
