@@ -1,12 +1,12 @@
 import Foundation
 import OSLog
-import SpineiOS
+import StillwaterSpine43
 
 enum SpineFileDiagnostics {
     private static let logger = Logger(subsystem: "Stillwater", category: "Spine")
 
     static var runtimeVersion: String {
-        "\(SpineiOS.majorVersion).\(SpineiOS.minorVersion)"
+        SpineRuntimeVersion.current
     }
 
     private static var supportedExportVersions: Set<String> {

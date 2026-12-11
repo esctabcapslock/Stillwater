@@ -1,5 +1,6 @@
 import AppKit
 import MetalKit
+import StillwaterSpineMetal
 
 @MainActor
 protocol SpinePlacementUpdating: AnyObject {
@@ -20,12 +21,6 @@ protocol SpineDesktopPointerMarkerUpdating: AnyObject {
 struct SpinePlaybackAccess {
     let position: () -> (time: Double, duration: Double)?
     let seek: (Double) -> Void
-}
-
-/// A Spine view whose camera rectangle can change, so shrinking can reveal art beyond the original frame.
-@MainActor
-protocol SpineCameraAdjustable: AnyObject {
-    func setCameraBounds(_ rect: CGRect)
 }
 
 @MainActor
@@ -114,12 +109,12 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
         content.autoresizingMask = [.width, .height]
         background?.frame = bounds
         background?.autoresizingMask = [.width, .height]
-        if let base = baseCameraBounds, let camera = content as? SpineCameraAdjustable {
+        if let base = baseCameraBounds, let spineView = content as? SpineMetalView {
             let rect = placedCamera(from: base)
             if rect != appliedCamera {
                 appliedCamera = rect
-                camera.setCameraBounds(rect)
-                (background as? SpineCameraAdjustable)?.setCameraBounds(rect)
+                spineView.visibleRegion = rect
+                (background as? SpineMetalView)?.visibleRegion = rect
             }
         } else {
             content.wantsLayer = true
@@ -136,17 +131,18 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
 
     func setPlaybackPaused(_ paused: Bool) {
         isUserPaused = paused
-        setRenderingAllowed(window != nil)
+        setPlayingAllowed(window != nil)
     }
 
-    /// Starts or stops drawing the character and its background; stays stopped while the user has paused.
-    func setRenderingAllowed(_ allowed: Bool) {
-        let on = allowed && !isUserPaused
+    /// Lets the character and its background move while `allowed` (the wallpaper is on screen and not covered);
+    /// they stay still while the user has paused.
+    func setPlayingAllowed(_ allowed: Bool) {
+        let playing = allowed && !isUserPaused
         for view in [background, content].compactMap({ $0 }) {
-            if let spineView = view as? SpineRenderToggling {
-                spineView.isRendering = on
+            if let spineView = view as? SpineMetalView {
+                spineView.isRunning = playing
             } else {
-                (view as? MTKView)?.isPaused = !on
+                (view as? MTKView)?.isPaused = !playing
             }
         }
     }
@@ -162,7 +158,7 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        setRenderingAllowed(window != nil)
+        setPlayingAllowed(window != nil)
         NSLog("Spine host moved to window: %@ frame=%@", String(window != nil), NSStringFromRect(frame))
     }
 

@@ -1,7 +1,6 @@
 import AppKit
 import MetalKit
-import Spine
-import SpineiOS
+import StillwaterSpineMetal
 
 @MainActor
 enum SpinePreviewCapture {
@@ -28,12 +27,7 @@ enum SpinePreviewCapture {
         view.layoutSubtreeIfNeeded()
         let metal = metalViews(in: view)
         let images = metal.compactMap { metalView -> CGImage? in
-            if let spineView = metalView as? Spine.SpineUIView {
-                return spineView.captureCurrentFrameImage()
-            } else if let spineView = metalView as? SpineiOS.SpineUIView {
-                return spineView.captureCurrentFrameImage()
-            }
-            return nil
+            (metalView as? SpineMetalView)?.captureFrameImage()
         }
         // Every layer must have rendered; a missing background would otherwise be saved as a finished frame.
         guard images.count == metal.count, let top = images.last else { return nil }

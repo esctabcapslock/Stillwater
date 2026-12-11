@@ -1,7 +1,6 @@
 import AppKit
-import MetalKit
-import Spine
-import SpineiOS
+import StillwaterSpine42
+import StillwaterSpine43
 
 extension LobbyInteractionProfile {
     /// A background exported as its own skeleton beside the character (a second `.skel`), named by the
@@ -28,61 +27,40 @@ enum SpineBackgroundLayer {
     private static let animationName = "Idle_01"
 
     static func make42(files: (skeleton: URL, atlas: URL), camera: CGRect) async throws -> NSView {
-        let drawable = try await Spine.SkeletonDrawableWrapper.fromFile(
-            atlasFile: files.atlas,
-            skeletonFile: files.skeleton
+        let asset = try await StillwaterSpine42.SpineAsset.load(
+            atlasURL: files.atlas,
+            skeletonURL: files.skeleton,
+            blendSpace: .linear
         )
-        let controller = Spine.SpineController(onInitialized: { controller in
-            let animations = controller.skeletonData.animations
-            guard let animation = animations.first(where: { $0.name == animationName }) ?? animations.first else {
+        let controller = StillwaterSpine42.SpineSceneController(
+            instance: StillwaterSpine42.SpineInstance(asset: asset),
+            visibleRegion: camera
+        )
+        controller.on(.prepare) { controller in
+            guard let animation = controller.animation(named: animationName) ?? controller.animations.first else {
                 return
             }
-            _ = controller.animationState.setAnimation(trackIndex: 0, animation: animation, loop: true)
-        })
-        let view = Spine.SpineUIView(
-            drawable: drawable,
-            controller: controller,
-            mode: .fit,
-            boundsProvider: Spine.RawBounds(
-                x: Double(camera.minX),
-                y: Double(camera.minY),
-                width: Double(camera.width),
-                height: Double(camera.height)
-            )
-        )
-        configure(view)
-        return view
+            controller.playback.play(animation, track: 0, loop: true)
+        }
+        return try SpineRenderingSettings.makeView(controller: controller)
     }
 
     static func make43(files: (skeleton: URL, atlas: URL), camera: CGRect) async throws -> NSView {
-        let drawable = try await SpineiOS.SkeletonDrawableWrapper.fromFile(
-            atlasFile: files.atlas,
-            skeletonFile: files.skeleton
+        let asset = try await StillwaterSpine43.SpineAsset.load(
+            atlasURL: files.atlas,
+            skeletonURL: files.skeleton,
+            blendSpace: .linear
         )
-        let controller = SpineiOS.SpineController(onInitialized: { controller in
-            let names = (0 ..< controller.skeletonData.animations.count)
-                .compactMap { controller.skeletonData.animations[$0]?.name }
-            guard let name = names.contains(animationName) ? animationName : names.first else { return }
-            _ = controller.animationState.setAnimation(0, name, true)
-        })
-        let view = SpineiOS.SpineUIView(
-            drawable: drawable,
-            controller: controller,
-            mode: .fit,
-            boundsProvider: SpineiOS.RawBounds(
-                x: Double(camera.minX),
-                y: Double(camera.minY),
-                width: Double(camera.width),
-                height: Double(camera.height)
-            )
+        let controller = StillwaterSpine43.SpineSceneController(
+            instance: StillwaterSpine43.SpineInstance(asset: asset),
+            visibleRegion: camera
         )
-        configure(view)
-        return view
-    }
-
-    private static func configure(_ view: MTKView) {
-        view.framebufferOnly = false
-        view.sampleCount = SpineRenderingSettings.sampleCount()
-        view.preferredFramesPerSecond = SpineRenderingSettings.frameRate
+        controller.on(.prepare) { controller in
+            guard let animation = controller.animation(named: animationName) ?? controller.animations.first else {
+                return
+            }
+            controller.playback.play(animation, track: 0, loop: true)
+        }
+        return try SpineRenderingSettings.makeView(controller: controller)
     }
 }

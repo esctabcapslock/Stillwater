@@ -1,5 +1,6 @@
 import CoreML
 import Metal
+import StillwaterSpineMetal
 import SwiftUI
 
 /// User-facing Spine rendering options, persisted in `UserDefaults`.
@@ -67,6 +68,17 @@ enum SpineRenderingSettings {
     static func sampleCount(for device: MTLDevice? = MTLCreateSystemDefaultDevice()) -> Int {
         guard antialiasingEnabled, let device else { return 1 }
         return [4, 2].first { device.supportsTextureSampleCount($0) } ?? 1
+    }
+
+    /// A view for a character or background layer with the current anti-aliasing and frame rate settings.
+    /// Every Spine runtime version builds its views here so all of them follow the same settings.
+    @MainActor
+    static func makeView(controller: SpineFrameDriver) throws -> SpineMetalView {
+        let view = try SpineMetalView(controller: controller)
+        view.framebufferOnly = false
+        view.sampleCount = sampleCount(for: view.device)
+        view.preferredFramesPerSecond = frameRate
+        return view
     }
 }
 

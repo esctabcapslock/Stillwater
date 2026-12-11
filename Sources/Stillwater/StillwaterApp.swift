@@ -1,5 +1,3 @@
-import Spine
-import SpineiOS
 import SwiftUI
 
 /// Brings the library window back when the Dock icon is clicked. The wallpaper windows count as visible
@@ -43,8 +41,6 @@ struct StillwaterApp: App {
 
     init() {
         NSApplication.shared.setActivationPolicy(.regular)
-        SpineBlending.linear = true
-        SpineiOSBlending.linear = true
     }
 
     var body: some Scene {

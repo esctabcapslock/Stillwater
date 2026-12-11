@@ -6,24 +6,58 @@ Run Codex for this project with:
 codex --sandbox workspace-write --ask-for-approval on-request
 ```
 
-Spine support uses the official Spine 4.3 runtime. It loads exported `.json` or `.skel` skeleton data with a neighboring `.atlas` file and its texture pages. A `.spine` editor project must first be exported from Spine. Each person using software that integrates the Spine runtimes must hold their own Spine license. See the [official runtime license terms](https://github.com/EsotericSoftware/spine-runtimes#licensing).
+Stillwater plays Spine 4.2 and 4.3 exports: `.json` or `.skel` skeleton data with a neighboring `.atlas` file and its
+texture pages. A `.spine` editor project must first be exported from Spine. The export version picks the runtime.
+
+## Building
+
+The official Spine runtimes are not part of this repository. Fetch them into `Vendor/` before the first build:
+
+```sh
+scripts/fetch-spine-runtimes.sh
+swift build --disable-sandbox
+```
+
+The script downloads pinned commits of the official repository and keeps only the C++ core and its C API. The
+official Swift bindings, views, renderers and examples are removed right after the download.
+
+## Layout
+
+| Package | Contents |
+| --- | --- |
+| `Packages/Spine42Core` | Builds the unmodified Spine 4.2 C++ core and its C header (`Vendor/spine-runtimes-4.2`) as a dynamic library |
+| `Packages/Spine43Core` | Builds the unmodified Spine 4.3 C++ core and its generated C API (`Vendor/spine-runtimes-4.3`) as a dynamic library |
+| `Packages/StillwaterSpine42` | Loading, playback, posing and hit testing for 4.2 exports, on top of `Spine42Core` |
+| `Packages/StillwaterSpine43` | The same for 4.3 exports, on top of `Spine43Core` |
+| `Packages/StillwaterSpineMetal` | Metal renderer, view, capture and frame contract shared by both versions; no Spine dependency |
+| `Packages/SpineRuntimeCoexistence` | Tests that drive 4.2 and 4.3 skeletons side by side in one process |
+
+Each runtime version and its wrapper are separate dynamic libraries, so both cores can be loaded in one process even
+though they export the same C function names.
+
+The Stillwater packages were written against the public C API of the runtimes and Apple's documentation only. They do
+not include or derive from the official Swift bindings, views or renderers.
 
 ## Licenses
 
 Stillwater uses the components below. Full license texts are included next to each component or reproduced here.
 Apple system frameworks (AppKit, SwiftUI, Metal, Core ML, Accelerate, ImageIO) are used under the Apple SDK terms and are not redistributed.
 
+### Stillwater
+
+The code in this repository, except the official runtimes in `Vendor/` and the upstream sources the `Packages/*Core`
+packages build from it, is licensed under the MIT License (see the `LICENSE` files).
+
 ### Spine Runtimes
 
-- Location: `Vendor/spine-runtimes` (Spine 4.3 runtime) and `Vendor/spine-runtimes-4.2` (Spine 4.2 runtime)
+- Location after fetching: `Vendor/spine-runtimes-4.2` (Spine 4.2) and `Vendor/spine-runtimes-4.3` (Spine 4.3), unmodified
 - Copyright (c) 2013-2026 Esoteric Software LLC (4.2 runtime: 2013-2025)
-- License: Spine Runtimes License Agreement, see `Vendor/spine-runtimes/LICENSE` and `Vendor/spine-runtimes-4.2/LICENSE`
-- Local modifications: the `SpineRenderer` and `SpineUIView` sources accept a multisample count so that edges can be anti-aliased.
-  The modified files keep their original license headers.
+- License: Spine Runtimes License Agreement, see `Vendor/*/LICENSE` after fetching and the
+  [official runtime license terms](https://github.com/EsotericSoftware/spine-runtimes#licensing)
 
 Conditions that apply to Stillwater and to anyone who redistributes it:
 
-- Each user of Stillwater who loads Spine skeletons must hold their own Spine Editor license.
+- Anyone using Stillwater to load Spine skeletons may need their own Spine Editor license.
   See <https://esotericsoftware.com/spine-editor-license>.
 - Stillwater must not be offered as a substitute for the Spine Editor for creating or editing skeletons or animations.
 - Redistribution in any form must include the Spine Runtimes license and copyright notice.
