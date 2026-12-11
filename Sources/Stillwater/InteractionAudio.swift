@@ -17,7 +17,16 @@ final class InteractionAudio {
         let type: AudioTypeDefinition?
     }
 
+    /// A sound waiting for its delay.
+    private struct Pending {
+        let id = UUID()
+        let request: Request
+        var remaining: TimeInterval
+        var firesAt: Date?
+    }
+
     private var entries: [Entry] = []
+    private var pendings: [UUID: Pending] = [:]
     /// Looping sounds that were asked for, started again when their audio type is switched back on.
     private var wantedLoops: [String: Request] = [:]
     private var isPaused = false
@@ -49,13 +58,26 @@ final class InteractionAudio {
             start(request)
             return
         }
-        let current = generation
-        DispatchQueue.main.asyncAfter(deadline: .now() + sound.delay) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.generation == current else { return }
-                self.start(request)
+        schedule(Pending(request: request, remaining: sound.delay))
+    }
+
+    /// Starts a sound after its delay. While paused the delay does not run, so a voice stays in step with the
+    /// animation it belongs to.
+    private func schedule(_ pending: Pending) {
+        var pending = pending
+        pending.firesAt = isPaused ? nil : Date().addingTimeInterval(pending.remaining)
+        let id = pending.id
+        if !isPaused {
+            let current = generation
+            DispatchQueue.main.asyncAfter(deadline: .now() + pending.remaining) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.generation == current, let item = self.pendings.removeValue(forKey: id),
+                          item.firesAt != nil else { return }
+                    self.start(item.request)
+                }
             }
         }
+        pendings[id] = pending
     }
 
     private func isEnabled(_ type: AudioTypeDefinition?) -> Bool {
@@ -63,6 +85,7 @@ final class InteractionAudio {
     }
 
     private func start(_ request: Request) {
+        guard !isPaused else { return }
         entries.removeAll { !$0.voice.isPlaying && !isPaused }
         guard isEnabled(request.type) else { return }
         let path = request.url.standardizedFileURL.path
@@ -86,15 +109,30 @@ final class InteractionAudio {
     }
 
     func setPaused(_ paused: Bool) {
+        guard paused != isPaused else { return }
         isPaused = paused
         for entry in entries {
             if paused { entry.voice.pause() } else { entry.voice.resume() }
         }
+        let waiting = Array(pendings.values)
+        generation += 1
+        pendings.removeAll()
+        for var item in waiting {
+            if paused, let firesAt = item.firesAt { item.remaining = max(0, firesAt.timeIntervalSinceNow) }
+            schedule(item)
+        }
+        // A loop switched off and on again while paused could not start then; it starts now.
+        if !paused { startWantedLoops() }
+    }
+
+    private func startWantedLoops() {
+        for request in wantedLoops.values where isEnabled(request.type) { start(request) }
     }
 
     /// Stops everything, including sounds that are still waiting to start.
     func stopAll() {
         generation += 1
+        pendings.removeAll()
         entries.forEach { $0.voice.stop() }
         entries.removeAll()
         wantedLoops.removeAll()
@@ -109,6 +147,6 @@ final class InteractionAudio {
             }
         }
         entries.removeAll { !$0.voice.isPlaying && !isPaused }
-        for request in wantedLoops.values where isEnabled(request.type) { start(request) }
+        startWantedLoops()
     }
 }

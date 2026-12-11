@@ -25,7 +25,9 @@ final class InteractionRunner {
     private var releasePending = false
     /// A press that began while a locked action played does not start anything, even after the lock ends.
     private var pressBlocked = false
-    private var lockedUntil = Date.distantPast
+    /// Seconds of animation time until a locking action has finished. It counts down with the frames, so it
+    /// stands still while the wallpaper is paused.
+    private var lockRemaining = 0.0
     private var hold: Hold?
     private var hoveredID: String?
     private var cyclePositions: [String: Int] = [:]
@@ -78,7 +80,7 @@ final class InteractionRunner {
         if !isPressed { pressBlocked = false }
     }
 
-    private var isLocked: Bool { Date() < lockedUntil }
+    private var isLocked: Bool { lockRemaining > 0 }
 
     private func frontmost(at point: CGPoint) -> Interaction? {
         hittable.first { $0.area?.contains(point) == true }
@@ -168,6 +170,7 @@ final class InteractionRunner {
 
     /// Moves the dragged and the returning bones. Runs once per frame after the animation is applied.
     func pose(scene: any SpineRigScene, delta: Double) {
+        lockRemaining = max(0, lockRemaining - delta)
         if let current = hold, current.active {
             for follow in current.follows {
                 guard let bone = scene.bone(named: follow.bone) else { continue }
@@ -275,7 +278,7 @@ final class InteractionRunner {
         let seconds = plays.flatMap { [$0] + $0.alongside }
             .map { scene.animation(named: $0.clip)?.duration ?? 0 }
             .max() ?? 0
-        lockedUntil = Date().addingTimeInterval(seconds)
+        lockRemaining = seconds
     }
 
     private func play(_ action: PlayAction, scene: any SpineRigScene) {

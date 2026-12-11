@@ -57,6 +57,7 @@ final class SoundVoice {
     private var current = 0
     private var isFading = false
     private var timer: Timer?
+    private var pausedPlayers: [AVAudioPlayer] = []
     private let loop: SoundLoop?
     private var volume: Float
 
@@ -91,13 +92,15 @@ final class SoundVoice {
     func pause() {
         timer?.invalidate()
         timer = nil
+        // Only what is playing now is resumed later; a sound that has already ended must stay ended.
+        pausedPlayers = players.filter(\.isPlaying)
         players.forEach { $0.pause() }
     }
 
     func resume() {
-        for player in players where player.currentTime > 0 && player.volume > 0 { player.play() }
-        if !players[current].isPlaying { players[current].play() }
-        if let loop, timer == nil, players.count > 1 || players[0].numberOfLoops == 0 {
+        pausedPlayers.forEach { $0.play() }
+        pausedPlayers = []
+        if let loop, timer == nil, isPlaying, players.count > 1 || players[0].numberOfLoops == 0 {
             timer = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.tick(loop) }
             }
