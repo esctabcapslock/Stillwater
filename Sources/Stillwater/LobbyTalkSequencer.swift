@@ -28,12 +28,6 @@ extension LobbyInteractionProfile {
         }
     }
 
-    /// Tracks used by a talk line (mouth and body). They are emptied when the line ends so no pose lingers.
-    func talkTracks(of lead: LobbyClip) -> Set<Int> {
-        guard let line = talkLines.first(where: { $0.lead.clipName == lead.clipName }) else { return [lead.track] }
-        return Set(clips.values.filter { line.clipNames.contains($0.clipName) }.map(\.track))
-    }
-
     private static func polygonContains(_ polygon: [CGPoint], _ point: CGPoint) -> Bool {
         var inside = false
         var previous = polygon.count - 1

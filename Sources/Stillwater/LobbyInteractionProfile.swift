@@ -312,9 +312,10 @@ struct LobbyInteractionProfile {
             syncPlayClipObjects = try container.decodeIfPresent([String].self, forKey: .syncPlayClipObjects) ?? []
         }
 
+        /// An explicit mix, or nil for the default. A mix of 0 is treated as unset so poses blend instead of snapping.
         func transitionMixDuration(from outgoing: LobbyClip?) -> Float? {
-            if !useDefaultIntroMix { return Float(introMix) }
-            if let outgoing, !outgoing.useDefaultOutroMix { return Float(outgoing.outroMix) }
+            if !useDefaultIntroMix, introMix > 0 { return Float(introMix) }
+            if let outgoing, !outgoing.useDefaultOutroMix, outgoing.outroMix > 0 { return Float(outgoing.outroMix) }
             return nil
         }
     }

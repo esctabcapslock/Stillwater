@@ -42,6 +42,10 @@ final class DesktopWallpaperWindow: NSWindow {
         return (min(max(0, player.currentTime().seconds), duration), duration)
     }
 
+    func setPaused(_ paused: Bool) {
+        if paused { player.pause() } else { player.play() }
+    }
+
     func seek(to seconds: Double) {
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
     }

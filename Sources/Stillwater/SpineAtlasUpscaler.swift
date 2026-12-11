@@ -192,15 +192,17 @@ enum SpineAtlasUpscaler {
     }
 
     /// Deletes upscaled pages that are no longer in use. Pass the atlas that is still displayed to keep it.
-    static func removeTemporaryFiles(keeping atlasURL: URL? = nil) {
-        let keep = atlasURL?.deletingLastPathComponent().standardizedFileURL
+    static func removeTemporaryFiles(keeping atlasURLs: [URL] = []) {
+        let keep = Set(atlasURLs.map { $0.deletingLastPathComponent().standardizedFileURL })
         let entries = (try? FileManager.default.contentsOfDirectory(
             at: temporaryRoot, includingPropertiesForKeys: nil
         )) ?? []
         activeLock.lock()
         let active = activeDirectories
         activeLock.unlock()
-        for entry in entries where entry.standardizedFileURL != keep && !active.contains(entry.standardizedFileURL) {
+        for entry in entries {
+            let path = entry.standardizedFileURL
+            if keep.contains(path) || active.contains(path) { continue }
             try? FileManager.default.removeItem(at: entry)
         }
     }

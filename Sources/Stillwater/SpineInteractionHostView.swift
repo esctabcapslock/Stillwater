@@ -45,6 +45,7 @@ struct SpineCapturePresentation {
 @MainActor
 final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
     private let content: NSView
+    private let background: NSView?
     private let clickOverlay = SpinePointerOverlayView(frame: .zero)
     private var placement: SpinePlacement
     private var showsPointerMarker: Bool
@@ -58,10 +59,12 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
         placement: SpinePlacement,
         showsPointerMarker: Bool,
         debugOverlayEnabled: Bool = false,
-        cameraBounds: CGRect? = nil
+        cameraBounds: CGRect? = nil,
+        background: NSView? = nil
     ) {
         baseCameraBounds = cameraBounds
         self.content = content
+        self.background = background
         self.placement = placement
         self.showsPointerMarker = showsPointerMarker
         super.init(frame: .zero)
@@ -69,6 +72,7 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
         clickOverlay.wantsLayer = true
         clickOverlay.debugMode = debugOverlayEnabled
         clickOverlay.layer?.backgroundColor = NSColor.clear.cgColor
+        if let background { addSubview(background) }
         addSubview(content)
         addSubview(clickOverlay)
         clickOverlay.onPointerMove = { [weak self] (point: CGPoint?, isPressed: Bool) in
@@ -107,11 +111,14 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
         super.layout()
         content.frame = bounds
         content.autoresizingMask = [.width, .height]
+        background?.frame = bounds
+        background?.autoresizingMask = [.width, .height]
         if let base = baseCameraBounds, let camera = content as? SpineCameraAdjustable {
             let rect = placedCamera(from: base)
             if rect != appliedCamera {
                 appliedCamera = rect
                 camera.setCameraBounds(rect)
+                (background as? SpineCameraAdjustable)?.setCameraBounds(rect)
             }
         } else {
             content.wantsLayer = true
@@ -123,9 +130,29 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
         clickOverlay.autoresizingMask = [.width, .height]
     }
 
+    /// True while the user has paused playback; rendering stays stopped even when the window becomes visible.
+    private(set) var isUserPaused = false
+
+    func setPlaybackPaused(_ paused: Bool) {
+        isUserPaused = paused
+        setRenderingAllowed(window != nil)
+    }
+
+    /// Starts or stops drawing the character and its background; stays stopped while the user has paused.
+    func setRenderingAllowed(_ allowed: Bool) {
+        let on = allowed && !isUserPaused
+        for view in [background, content].compactMap({ $0 }) {
+            if let spineView = view as? SpineRenderToggling {
+                spineView.isRendering = on
+            } else {
+                (view as? MTKView)?.isPaused = !on
+            }
+        }
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        (content as? MTKView)?.isPaused = window == nil
+        setRenderingAllowed(window != nil)
         NSLog("Spine host moved to window: %@ frame=%@", String(window != nil), NSStringFromRect(frame))
     }
 

@@ -18,12 +18,22 @@ protocol SpineRuntimeAdapter {
         animation: String,
         showsPointerMarker: Bool,
         debugOverlayEnabled: Bool,
-        lobbyProfile: LobbyInteractionProfile?
+        lobbyProfile: LobbyInteractionProfile?,
+        backgroundAtlasURL: URL?
     ) async throws -> SpineRuntimeView
 }
 
 extension Spine.SpineUIView: SpineCameraAdjustable {}
 extension SpineiOS.SpineUIView: SpineCameraAdjustable {}
+
+/// Spine views whose rendering can be switched; resuming also resets the frame clock so time does not jump.
+@MainActor
+protocol SpineRenderToggling: AnyObject {
+    var isRendering: Bool { get set }
+}
+
+extension Spine.SpineUIView: SpineRenderToggling {}
+extension SpineiOS.SpineUIView: SpineRenderToggling {}
 
 struct SpineAnimationInfo: Codable, Equatable, Identifiable {
     var name: String
@@ -91,7 +101,8 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
         animation: String = "",
         showsPointerMarker: Bool = false,
         debugOverlayEnabled: Bool = false,
-        lobbyProfile: LobbyInteractionProfile? = nil
+        lobbyProfile: LobbyInteractionProfile? = nil,
+        backgroundAtlasURL: URL? = nil
     ) async throws -> SpineRuntimeView {
         guard MTLCreateSystemDefaultDevice() != nil else {
             throw NSError(domain: "Stillwater.SpineRenderer", code: 1)
@@ -134,7 +145,7 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
         var controllerIsInitialized = false
         let controller = Spine.SpineController(onInitialized: { controller in
             controllerIsInitialized = true
-            if lobbyProfile == nil { controller.animationStateData.defaultMix = 0.25 }
+            controller.animationStateData.defaultMix = lobbyProfile == nil ? 0.25 : Self.profileDefaultMix
             guard !controller.skeletonData.animations.isEmpty else { return }
             let selectedAnimation = controller.skeletonData.animations.first { $0.name == requestedAnimation }
                 ?? controller.skeletonData.animations[0]
@@ -217,14 +228,7 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
                             hitRig: hitRig,
                             hasRigInProgress: activeRig != nil || selectedRig != nil
                         ),
-                        play: { clip in
-                            Self.playProfileClip42(clip, profile: profile, controller: controller)
-                            for track in profile.talkTracks(of: clip) {
-                                _ = controller.animationState.addEmptyAnimation(
-                                    trackIndex: Int32(track), mixDuration: 0.2, delay: 0
-                                )
-                            }
-                        },
+                        play: { Self.playProfileClip42($0, profile: profile, controller: controller) },
                         duration: { name in
                             controller.skeletonData.animations.first { $0.name == name }
                                 .map { Double($0.duration) } ?? 0
@@ -384,12 +388,20 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
         view.framebufferOnly = false
         view.sampleCount = SpineRenderingSettings.sampleCount()
         view.preferredFramesPerSecond = SpineRenderingSettings.frameRate
+        var background: NSView?
+        if let files = lobbyProfile?.backgroundFiles(besides: skeletonURL) {
+            background = try await SpineBackgroundLayer.make42(
+                files: (files.skeleton, backgroundAtlasURL ?? files.atlas),
+                camera: cameraBounds
+            )
+        }
         let host = SpineInteractionHostView(
             content: view,
             placement: placement,
             showsPointerMarker: showsPointerMarker,
             debugOverlayEnabled: debugOverlayEnabled,
-            cameraBounds: cameraBounds
+            cameraBounds: cameraBounds,
+            background: background
         )
         onTouchProbe = { hit in
             let area = hit.radius > 0 ? "circle r\(Int(hit.radius))" : "Spine bounding box"
@@ -523,13 +535,16 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
         )
     }
 
-    /// " · T0 Idle_01 · T1 Pat_01_M" for the tracks that currently play something.
+    /// Every track on every frame, e.g. " · T0 Idle_01 · T1 - · T2 Pat_01_A", so empty tracks show too.
     private static func motionSummary42(_ controller: Spine.SpineController) -> String {
-        let names = (0 ..< 4).compactMap { track in
-            controller.animationState.getCurrent(trackIndex: Int32(track)).map { "T\(track) \($0.animation.name)" }
+        let names = (0 ..< 5).map { track in
+            "T\(track) " + (controller.animationState.getCurrent(trackIndex: Int32(track))?.animation.name ?? "-")
         }
-        return names.isEmpty ? "" : " · " + names.joined(separator: " · ")
+        return " · " + names.joined(separator: " · ")
     }
+
+    /// Blend time for clips that do not set their own, matching the 0.2s default of the original runtime.
+    private static let profileDefaultMix: Float = 0.2
 
     private static func playProfileClip42(
         _ clip: LobbyInteractionProfile.LobbyClip,
@@ -550,6 +565,7 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
         if let mixDuration = clip.transitionMixDuration(from: outgoingClip) {
             entry.mixDuration = mixDuration
         }
+        Self.releaseTrackWhenFinished42(clip, controller: controller)
         for syncedName in clip.syncPlayClipObjects {
             let name = syncedName.split(separator: "-").last.map(String.init) ?? syncedName
             guard let synced = profile.clips.values.first(where: { $0.clipName == name }),
@@ -567,6 +583,7 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
             if let mixDuration = synced.transitionMixDuration(from: outgoingSyncedClip) {
                 syncedEntry.mixDuration = mixDuration
             }
+            Self.releaseTrackWhenFinished42(synced, controller: controller)
         }
         guard clip.finishMode == "PlayNext",
               let nextName = clip.nextClipObject?.split(separator: "-").last.map(String.init),
@@ -581,6 +598,21 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
         if let mixDuration = nextClip.transitionMixDuration(from: clip) {
             nextEntry.mixDuration = mixDuration
         }
+        releaseTrackWhenFinished42(nextClip, controller: controller)
+    }
+
+    /// A one-shot clip on an overlay track must not keep its last pose once it ends, or it would hide the
+    /// next clip on a lower track (a finished `PatEnd_01_A` would otherwise keep the eyes open on the next pat).
+    private static func releaseTrackWhenFinished42(
+        _ clip: LobbyInteractionProfile.LobbyClip,
+        controller: Spine.SpineController
+    ) {
+        guard clip.track != 0, clip.loop == 0, clip.finishMode != "PlayNext" else { return }
+        _ = controller.animationState.addEmptyAnimation(
+            trackIndex: Int32(clip.track),
+            mixDuration: profileDefaultMix,
+            delay: 0
+        )
     }
 
     private static func playDefaultProfileSequence42(
@@ -631,7 +663,8 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
         animation: String = "",
         showsPointerMarker: Bool = false,
         debugOverlayEnabled: Bool = false,
-        lobbyProfile: LobbyInteractionProfile? = nil
+        lobbyProfile: LobbyInteractionProfile? = nil,
+        backgroundAtlasURL: URL? = nil
     ) async throws -> SpineRuntimeView {
         guard MTLCreateSystemDefaultDevice() != nil else {
             throw NSError(domain: "Stillwater.SpineRenderer", code: 1)
@@ -676,7 +709,7 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
         var controllerIsInitialized = false
         let controller = SpineiOS.SpineController(onInitialized: { controller in
             controllerIsInitialized = true
-            if lobbyProfile == nil { controller.animationStateData.defaultMix = 0.25 }
+            controller.animationStateData.defaultMix = lobbyProfile == nil ? 0.25 : Self.profileDefaultMix
             guard controller.skeletonData.animations.count > 0,
                   let selectedAnimation = (0 ..< controller.skeletonData.animations.count)
                       .compactMap({ controller.skeletonData.animations[$0] })
@@ -782,12 +815,7 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
                             hitRig: hitRig,
                             hasRigInProgress: activeRig != nil || selectedRig != nil
                         ),
-                        play: { clip in
-                            Self.playProfileClip43(clip, profile: profile, controller: controller)
-                            for track in profile.talkTracks(of: clip) {
-                                _ = controller.animationState.addEmptyAnimation(track, 0.2, 0)
-                            }
-                        },
+                        play: { Self.playProfileClip43($0, profile: profile, controller: controller) },
                         duration: { name in
                             (0 ..< controller.skeletonData.animations.count)
                                 .compactMap { controller.skeletonData.animations[$0] }
@@ -947,12 +975,20 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
             )
         )
         view.framebufferOnly = false
+        var background: NSView?
+        if let files = lobbyProfile?.backgroundFiles(besides: skeletonURL) {
+            background = try await SpineBackgroundLayer.make43(
+                files: (files.skeleton, backgroundAtlasURL ?? files.atlas),
+                camera: cameraBounds
+            )
+        }
         let host = SpineInteractionHostView(
             content: view,
             placement: placement,
             showsPointerMarker: showsPointerMarker,
             debugOverlayEnabled: debugOverlayEnabled,
-            cameraBounds: cameraBounds
+            cameraBounds: cameraBounds,
+            background: background
         )
         onTouchProbe = { hit in
             let area = hit.radius > 0 ? "circle r\(Int(hit.radius))" : "Spine bounding box"
@@ -1030,11 +1066,13 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
     }
 
     private static func motionSummary43(_ controller: SpineiOS.SpineController) -> String {
-        let names = (0 ..< 4).compactMap { track in
-            controller.animationState.getTrack(track).map { "T\(track) \($0.animation.name)" }
+        let names = (0 ..< 5).map { track in
+            "T\(track) " + (controller.animationState.getTrack(track)?.animation.name ?? "-")
         }
-        return names.isEmpty ? "" : " · " + names.joined(separator: " · ")
+        return " · " + names.joined(separator: " · ")
     }
+
+    private static let profileDefaultMix: Float = 0.2
 
     private static func playProfileClip43(
         _ clip: LobbyInteractionProfile.LobbyClip,
@@ -1049,6 +1087,7 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
         if let mixDuration = clip.transitionMixDuration(from: outgoingClip) {
             entry.setMixDuration = mixDuration
         }
+        Self.releaseTrackWhenFinished43(clip, controller: controller)
         for syncedName in clip.syncPlayClipObjects {
             let name = syncedName.split(separator: "-").last.map(String.init) ?? syncedName
             guard let synced = profile.clips.values.first(where: { $0.clipName == name }) else { continue }
@@ -1060,6 +1099,7 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
             if let mixDuration = synced.transitionMixDuration(from: outgoingSyncedClip) {
                 syncedEntry.setMixDuration = mixDuration
             }
+            Self.releaseTrackWhenFinished43(synced, controller: controller)
         }
         guard clip.finishMode == "PlayNext",
               let nextName = clip.nextClipObject?.split(separator: "-").last.map(String.init) ?? nil,
@@ -1073,6 +1113,16 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
         if let mixDuration = nextClip.transitionMixDuration(from: clip) {
             nextEntry.setMixDuration = mixDuration
         }
+        releaseTrackWhenFinished43(nextClip, controller: controller)
+    }
+
+    /// See `releaseTrackWhenFinished42`: a finished one-shot overlay clip must not keep its last pose.
+    private static func releaseTrackWhenFinished43(
+        _ clip: LobbyInteractionProfile.LobbyClip,
+        controller: SpineiOS.SpineController
+    ) {
+        guard clip.track != 0, clip.loop == 0, clip.finishMode != "PlayNext" else { return }
+        _ = controller.animationState.addEmptyAnimation(clip.track, profileDefaultMix, 0)
     }
 
     private static func playDefaultProfileSequence43(
@@ -1164,16 +1214,7 @@ final class DesktopSpineWindow: NSWindow {
     /// Stops Metal rendering while the wallpaper is fully covered, for example by a full-screen app.
     private func updateRenderingPause() {
         NSLog("Desktop window occlusion visible=%d", occlusionState.contains(.visible) ? 1 : 0)
-        (Self.findMetalView(in: contentView) as MTKView?)?.isPaused = !occlusionState.contains(.visible)
-    }
-
-    private static func findMetalView(in view: NSView?) -> MTKView? {
-        guard let view else { return nil }
-        if let metalView = view as? MTKView { return metalView }
-        for child in view.subviews {
-            if let found = findMetalView(in: child) { return found }
-        }
-        return nil
+        (contentView as? SpineInteractionHostView)?.setRenderingAllowed(occlusionState.contains(.visible))
     }
 
     override var canBecomeKey: Bool { false }

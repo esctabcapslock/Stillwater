@@ -157,8 +157,13 @@ struct LibraryView: View {
         if showsUpscale || library.spineInteractionEnabled || library.activeWallpaperID != nil {
             HStack(spacing: 16) {
                 SpineUpscaleStatusLabel(status: library.spineUpscaleStatus)
-                PlaybackBar(position: { library.playbackPosition }, seek: { library.seekPlayback(to: $0) })
-                    .frame(maxWidth: .infinity)
+                PlaybackBar(
+                    position: { library.playbackPosition },
+                    seek: { library.seekPlayback(to: $0) },
+                    isPaused: { library.isPlaybackPaused },
+                    setPaused: { library.setPlaybackPaused($0) }
+                )
+                .frame(maxWidth: .infinity)
                 if library.spineInteractionEnabled {
                     Label(
                         library.isSpineDragging ? "Dragging" : "Hold and drag on the desktop",

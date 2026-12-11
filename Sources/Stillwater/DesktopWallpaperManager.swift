@@ -12,6 +12,7 @@ final class DesktopWallpaperManager {
     private var spineInteractionEnabled = false
     private var globalInteractionMonitor: Any?
     private var activeSpinePlacement = SpinePlacement()
+    private(set) var isPlaybackPaused = false
     private var spineDebugMode = false
     private var isPointerPressed = false
     private var activeDragScreen: NSScreen?
@@ -146,6 +147,7 @@ final class DesktopWallpaperManager {
 
     func showVideo(at url: URL, audioEnabled: Bool, subtitlesEnabled: Bool, fit: VideoFit = .fill) {
         pendingSpineLoadID = nil
+        isPlaybackPaused = false
         upscaleCancellation?.cancel()
         onUpscaleStatus?(.off)
         guard FileManager.default.isReadableFile(atPath: url.path) else {
@@ -180,6 +182,7 @@ final class DesktopWallpaperManager {
         lobbyProfile: LobbyInteractionProfile? = nil
     ) {
         activeSpinePlacement = placement
+        isPlaybackPaused = false
         let skeletonScoped = skeletonURL.startAccessingSecurityScopedResource()
         let atlasScoped = atlasURL.startAccessingSecurityScopedResource()
         guard FileManager.default.isReadableFile(atPath: skeletonURL.path),
@@ -218,12 +221,6 @@ final class DesktopWallpaperManager {
         for window in windows.values {
             (window as? DesktopWallpaperWindow)?.seek(to: seconds)
             (window.contentView as? SpineInteractionHostView)?.playback?.seek(seconds)
-        }
-    }
-
-    func updateVideoFit(_ fit: VideoFit) {
-        for window in windows.values {
-            (window as? DesktopWallpaperWindow)?.setFit(fit)
         }
     }
 
@@ -268,12 +265,19 @@ final class DesktopWallpaperManager {
                 installSpineWindows(original)
             }
             // Only the desktop window uses upscaled pages; previews and thumbnails stay small and cheap.
-            let (atlasResolution, upscaleMode) = await resolveDisplayAtlas(atlasURL)
-            if atlasResolution.wasCancelled { return }
-            guard let created = try await makeSpineWindows(request, atlasURL: atlasResolution.url) else { return }
+            // The background skeleton, when there is one, gets the same treatment.
+            let backgroundAtlas = lobbyProfile?.backgroundFiles(besides: skeletonURL)?.atlas
+            let atlasURLs = [atlasURL] + [backgroundAtlas].compactMap { $0 }
+            let (resolutions, upscaleMode) = await resolveDisplayAtlases(atlasURLs)
+            if resolutions.contains(where: \.wasCancelled) { return }
+            guard let created = try await makeSpineWindows(
+                request,
+                atlasURL: resolutions[0].url,
+                backgroundAtlasURL: resolutions.count > 1 ? resolutions[1].url : nil
+            ) else { return }
             installSpineWindows(created)
             pendingSpineLoadID = nil
-            finishUpscale(atlasResolution, mode: upscaleMode)
+            finishUpscale(resolutions, mode: upscaleMode)
         } catch {
             guard pendingSpineLoadID == requestID else { return }
             pendingSpineLoadID = nil
@@ -351,17 +355,27 @@ extension DesktopWallpaperManager {
         return report.count > 1
     }
 
-    private func resolveDisplayAtlas(_ atlasURL: URL) async -> (SpineAtlasUpscaler.Resolution, SpineUpscaleMode) {
+    /// Resolves several atlases in order; the shared progress covers all of them.
+    private func resolveDisplayAtlases(
+        _ atlasURLs: [URL]
+    ) async -> ([SpineAtlasUpscaler.Resolution], SpineUpscaleMode) {
         upscaleCancellation?.cancel()
         let cancellation = UpscaleCancellation()
         upscaleCancellation = cancellation
         let mode = beginUpscaleStatus()
-        let resolution = await SpineAtlasUpscaler.resolvedAtlas(
-            atlasURL,
-            cancellation: cancellation,
-            progress: makeUpscaleProgressReporter(mode: mode, cancellation: cancellation)
-        )
-        return (resolution, mode)
+        let report = makeUpscaleProgressReporter(mode: mode, cancellation: cancellation)
+        var resolutions: [SpineAtlasUpscaler.Resolution] = []
+        for (index, atlasURL) in atlasURLs.enumerated() {
+            let count = Double(atlasURLs.count)
+            let resolution = await SpineAtlasUpscaler.resolvedAtlas(
+                atlasURL,
+                cancellation: cancellation,
+                progress: { report((Double(index) + $0) / count) }
+            )
+            resolutions.append(resolution)
+            if resolution.wasCancelled { break }
+        }
+        return (resolutions, mode)
     }
 
     private func beginUpscaleStatus() -> SpineUpscaleMode {
@@ -389,9 +403,9 @@ extension DesktopWallpaperManager {
     }
 
     /// Deletes superseded temporary pages, then publishes whether upscaling was applied.
-    private func finishUpscale(_ resolution: SpineAtlasUpscaler.Resolution, mode: SpineUpscaleMode) {
-        SpineAtlasUpscaler.removeTemporaryFiles(keeping: resolution.url)
-        guard let failure = resolution.failure else {
+    private func finishUpscale(_ resolutions: [SpineAtlasUpscaler.Resolution], mode: SpineUpscaleMode) {
+        SpineAtlasUpscaler.removeTemporaryFiles(keeping: resolutions.map(\.url))
+        guard let failure = resolutions.compactMap(\.failure).first else {
             onUpscaleStatus?(mode == .off ? .off : .applied(mode.displayName))
             return
         }
@@ -404,24 +418,26 @@ extension DesktopWallpaperManager {
     }
 }
 
-/// Small lock-protected value so background threads can share a counter.
-private final class LockedValue: @unchecked Sendable {
-    private var value: Int
-    private let lock = NSLock()
-
-    init(_ value: Int) { self.value = value }
-
-    /// Stores `newValue` and returns the previous value.
-    func exchange(_ newValue: Int) -> Int {
-        lock.lock()
-        defer { lock.unlock() }
-        let old = value
-        value = newValue
-        return old
-    }
-}
-
 extension DesktopWallpaperManager {
+    func updateVideoFit(_ fit: VideoFit) {
+        for window in windows.values {
+            (window as? DesktopWallpaperWindow)?.setFit(fit)
+        }
+    }
+
+    /// Pauses or resumes the video or Spine animation on every display.
+    func setPlaybackPaused(_ paused: Bool) {
+        isPlaybackPaused = paused
+        applyPlaybackPause()
+    }
+
+    private func applyPlaybackPause() {
+        for window in windows.values {
+            (window as? DesktopWallpaperWindow)?.setPaused(isPlaybackPaused)
+            (window.contentView as? SpineInteractionHostView)?.setPlaybackPaused(isPlaybackPaused)
+        }
+    }
+
     struct SpineWindowRequest {
         let adapter: SpineRuntimeAdapter
         let skeletonURL: URL
@@ -434,7 +450,8 @@ extension DesktopWallpaperManager {
     /// Builds one window per screen, or returns nil when a newer request has superseded this one.
     private func makeSpineWindows(
         _ request: SpineWindowRequest,
-        atlasURL: URL
+        atlasURL: URL,
+        backgroundAtlasURL: URL? = nil
     ) async throws -> [NSScreen: DesktopSpineWindow]? {
         var created: [NSScreen: DesktopSpineWindow] = [:]
         for screen in NSScreen.screens {
@@ -446,7 +463,8 @@ extension DesktopWallpaperManager {
                 animation: request.animation,
                 showsPointerMarker: spineDebugMode,
                 debugOverlayEnabled: spineDebugMode,
-                lobbyProfile: request.lobbyProfile
+                lobbyProfile: request.lobbyProfile,
+                backgroundAtlasURL: backgroundAtlasURL
             )
             guard pendingSpineLoadID == request.requestID else {
                 created.values.forEach { $0.close() }
@@ -466,6 +484,7 @@ extension DesktopWallpaperManager {
     private func installSpineWindows(_ created: [NSScreen: DesktopSpineWindow]) {
         let previous = windows
         windows = created
+        applyPlaybackPause()
         created.values.forEach { $0.orderFrontRegardless() }
         previous.values.forEach { $0.close() }
     }

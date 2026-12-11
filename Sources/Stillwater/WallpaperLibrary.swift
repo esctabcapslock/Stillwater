@@ -620,10 +620,13 @@ final class WallpaperLibrary: ObservableObject {
     private func addVideos(_ urls: [URL]) {
         let playableTypes = Set(AVURLAsset.audiovisualTypes().map(\.rawValue))
         var unsupported: [String] = []
+        var duplicates: [String] = []
         defer {
             if !unsupported.isEmpty {
                 errorMessage = "macOS cannot play \(unsupported.joined(separator: ", ")). "
                     + "Convert to MP4 (H.264 or HEVC) and add it again."
+            } else if !duplicates.isEmpty, errorMessage == nil {
+                errorMessage = Self.alreadyInLibraryMessage(duplicates)
             }
         }
         for url in urls {
@@ -639,7 +642,10 @@ final class WallpaperLibrary: ObservableObject {
                           let existingURL = try? resolveBookmark(existing.bookmark)
                     else { return false }
                     return existingURL.standardizedFileURL.path == url.standardizedFileURL.path
-                }) else { continue }
+                }) else {
+                    duplicates.append(url.lastPathComponent)
+                    continue
+                }
                 wallpapers.insert(wallpaper, at: 0)
             } catch {
                 errorMessage = error.localizedDescription
@@ -657,7 +663,17 @@ final class WallpaperLibrary: ObservableObject {
         addSpineSkeletons(panel.urls)
     }
 
+    private static func alreadyInLibraryMessage(_ names: [String]) -> String {
+        "Already in the library: \(names.joined(separator: ", "))."
+    }
+
     private func addSpineSkeletons(_ urls: [URL]) {
+        var duplicates: [String] = []
+        defer {
+            if !duplicates.isEmpty, errorMessage == nil {
+                errorMessage = Self.alreadyInLibraryMessage(duplicates)
+            }
+        }
         for skeletonURL in urls {
             do {
                 let folder = skeletonURL.deletingLastPathComponent()
@@ -680,7 +696,10 @@ final class WallpaperLibrary: ObservableObject {
                     atlasURL: atlasURL,
                     lobbyProfileURL: profileURL
                 )
-                guard !isDuplicateSpine(sourceURL: skeletonURL) else { continue }
+                guard !isDuplicateSpine(sourceURL: skeletonURL) else {
+                    duplicates.append(skeletonURL.deletingPathExtension().lastPathComponent)
+                    continue
+                }
                 wallpapers.insert(wallpaper, at: 0)
             } catch {
                 errorMessage = error.localizedDescription
@@ -801,6 +820,13 @@ final class WallpaperLibrary: ObservableObject {
     var playbackPosition: (time: Double, duration: Double)? { desktopManager.playbackPosition }
 
     func seekPlayback(to seconds: Double) { desktopManager.seekPlayback(to: seconds) }
+
+    var isPlaybackPaused: Bool { desktopManager.isPlaybackPaused }
+
+    func setPlaybackPaused(_ paused: Bool) {
+        desktopManager.setPlaybackPaused(paused)
+        objectWillChange.send()
+    }
 
     func updateVideoFit(for wallpaper: Wallpaper, fit: VideoFit) {
         guard let index = wallpapers.firstIndex(where: { $0.id == wallpaper.id }) else { return }
@@ -972,7 +998,8 @@ final class WallpaperLibrary: ObservableObject {
                 animation: selectedAnimation,
                 showsPointerMarker: spineDebugMode || forceDebug || forcedDebugPreviewIDs.contains(wallpaper.id),
                 debugOverlayEnabled: spineDebugMode || forceDebug || forcedDebugPreviewIDs.contains(wallpaper.id),
-                lobbyProfile: lobbyProfile
+                lobbyProfile: lobbyProfile,
+                backgroundAtlasURL: nil
             )
             if let index = wallpapers.firstIndex(where: { $0.id == wallpaper.id }) {
                 wallpapers[index].spineAnimations = runtimeView.metadata.animations

@@ -23,15 +23,32 @@ enum SpinePreviewCapture {
     }
 
     /// The most recently rendered Metal frame without overlays, or nil when none is available yet.
+    /// A background layer, when present, is drawn first and the character is composited over it.
     static func frameImage(from view: NSView) -> CGImage? {
         view.layoutSubtreeIfNeeded()
-        guard let metalView = findMetalView(in: view) else { return nil }
-        if let spineView = metalView as? Spine.SpineUIView {
-            return spineView.captureCurrentFrameImage()
-        } else if let spineView = metalView as? SpineiOS.SpineUIView {
-            return spineView.captureCurrentFrameImage()
+        let metal = metalViews(in: view)
+        let images = metal.compactMap { metalView -> CGImage? in
+            if let spineView = metalView as? Spine.SpineUIView {
+                return spineView.captureCurrentFrameImage()
+            } else if let spineView = metalView as? SpineiOS.SpineUIView {
+                return spineView.captureCurrentFrameImage()
+            }
+            return nil
         }
-        return nil
+        // Every layer must have rendered; a missing background would otherwise be saved as a finished frame.
+        guard images.count == metal.count, let top = images.last else { return nil }
+        guard images.count > 1, let context = CGContext(
+            data: nil,
+            width: top.width,
+            height: top.height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return top }
+        let rect = CGRect(x: 0, y: 0, width: top.width, height: top.height)
+        for image in images { context.draw(image, in: rect) }
+        return context.makeImage() ?? top
     }
 
     /// Hosts a view in a borderless window far outside the visible screens so that Metal keeps rendering it.
@@ -50,7 +67,7 @@ enum SpinePreviewCapture {
     }
 
     static func export(view: NSView, to url: URL) throws {
-        guard findMetalView(in: view) != nil else {
+        guard !metalViews(in: view).isEmpty else {
             throw CaptureError.viewNotReady
         }
         guard let image = frameImage(from: view) else {
@@ -66,12 +83,10 @@ enum SpinePreviewCapture {
         try data.write(to: url, options: .atomic)
     }
 
-    private static func findMetalView(in view: NSView) -> MTKView? {
-        if let metalView = view as? MTKView { return metalView }
-        for child in view.subviews {
-            if let metalView = findMetalView(in: child) { return metalView }
-        }
-        return nil
+    /// Metal views in drawing order, bottom first.
+    private static func metalViews(in view: NSView) -> [MTKView] {
+        if let metalView = view as? MTKView { return [metalView] }
+        return view.subviews.flatMap { metalViews(in: $0) }
     }
 
     private static func composite(

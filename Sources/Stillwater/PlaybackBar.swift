@@ -4,6 +4,8 @@ import SwiftUI
 struct PlaybackBar: View {
     let position: () -> (time: Double, duration: Double)?
     let seek: (Double) -> Void
+    let isPaused: () -> Bool
+    let setPaused: (Bool) -> Void
     @State private var isDragging = false
     @State private var dragTime = 0.0
 
@@ -11,6 +13,14 @@ struct PlaybackBar: View {
         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
             if let current = position() {
                 HStack(spacing: 8) {
+                    Button {
+                        setPaused(!isPaused())
+                    } label: {
+                        Image(systemName: isPaused() ? "play.fill" : "pause.fill")
+                            .frame(width: 14)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(isPaused() ? "Resume" : "Pause")
                     Text(Self.format(isDragging ? dragTime : current.time))
                         .frame(minWidth: 44, alignment: .trailing)
                     Slider(
@@ -27,6 +37,8 @@ struct PlaybackBar: View {
                         if !editing { isDragging = false }
                     }
                     .controlSize(.small)
+                    // A new source has a new length; rebuild the slider so its range and thumb follow.
+                    .id(Int((current.duration * 100).rounded()))
                     Text(Self.format(current.duration))
                         .frame(minWidth: 44, alignment: .leading)
                 }
