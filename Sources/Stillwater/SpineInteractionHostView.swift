@@ -53,6 +53,7 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
     private var appliedCamera: CGRect?
     var onPointerMove: ((CGPoint?, Bool) -> Void)?
     var playback: SpinePlaybackAccess?
+    var firstFrame: FirstFrameSignal?
 
     init(
         content: NSView,

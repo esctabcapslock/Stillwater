@@ -22,7 +22,7 @@ struct PlaybackBar: View {
                     .buttonStyle(.borderless)
                     .help(isPaused() ? "Resume" : "Pause")
                     Text(Self.format(isDragging ? dragTime : current.time))
-                        .frame(minWidth: 44, alignment: .trailing)
+                        .fixedSize()
                     Slider(
                         value: Binding(
                             get: { isDragging ? dragTime : min(current.time, current.duration) },
@@ -40,7 +40,7 @@ struct PlaybackBar: View {
                     // A new source has a new length; rebuild the slider so its range and thumb follow.
                     .id(Int((current.duration * 100).rounded()))
                     Text(Self.format(current.duration))
-                        .frame(minWidth: 44, alignment: .leading)
+                        .fixedSize()
                 }
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)

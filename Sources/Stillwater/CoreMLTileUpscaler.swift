@@ -15,8 +15,9 @@ final class CoreMLTileUpscaler {
     private let outputName: String
     private let inputSize: Int
     private let usesImageIO: Bool
+    private let batchSize: Int
 
-    init(compiledModelURL: URL, inputSize: Int, computeUnits: MLComputeUnits) throws {
+    init(compiledModelURL: URL, inputSize: Int, computeUnits: MLComputeUnits, batchSize: Int = 1) throws {
         let configuration = MLModelConfiguration()
         configuration.computeUnits = computeUnits
         model = try MLModel(contentsOf: compiledModelURL, configuration: configuration)
@@ -27,6 +28,7 @@ final class CoreMLTileUpscaler {
         outputName = output.key
         usesImageIO = input.value.type == .image
         self.inputSize = inputSize
+        self.batchSize = max(1, batchSize)
     }
 
     /// Replaces color in `result` (already `scale` times larger than `source`) with model output.
@@ -42,40 +44,69 @@ final class CoreMLTileUpscaler {
         let color = source.bledStraightColor()
         let totalTiles = Double(((source.width + core - 1) / core) * ((source.height + core - 1) / core))
         var finishedTiles = 0.0
-        for tileY in stride(from: 0, to: source.height, by: core) {
-            for tileX in stride(from: 0, to: source.width, by: core) {
-                try cancellation.check()
-                defer {
-                    finishedTiles += 1
-                    progress(finishedTiles / totalTiles)
-                }
-                let coreWidth = min(core, source.width - tileX), coreHeight = min(core, source.height - tileY)
-                guard source.hasVisiblePixels(
-                    originX: tileX - margin, originY: tileY - margin,
-                    width: coreWidth + 2 * margin, height: coreHeight + 2 * margin
-                ) else { continue }
-                source.fillWindow(&window, from: color, size: size, originX: tileX - margin, originY: tileY - margin)
-                let output = try predict(window: window)
+        var pending: [PendingTile] = []
+        func flush() throws {
+            guard !pending.isEmpty else { return }
+            let outputs = try predict(windows: pending.map(\.window))
+            for (tile, output) in zip(pending, outputs) {
                 result.blendColor(
                     from: output,
                     outputWidth: size * scale,
                     region: BlendRegion(
                         cropX: margin * scale, cropY: margin * scale,
-                        destX: tileX * scale, destY: tileY * scale,
-                        width: coreWidth * scale, height: coreHeight * scale
+                        destX: tile.originX * scale, destY: tile.originY * scale,
+                        width: tile.width * scale, height: tile.height * scale
                     )
                 )
             }
+            finishedTiles += Double(pending.count)
+            pending.removeAll(keepingCapacity: true)
+            progress(finishedTiles / totalTiles)
         }
+        for tileY in stride(from: 0, to: source.height, by: core) {
+            for tileX in stride(from: 0, to: source.width, by: core) {
+                try cancellation.check()
+                let coreWidth = min(core, source.width - tileX), coreHeight = min(core, source.height - tileY)
+                guard source.hasVisiblePixels(
+                    originX: tileX - margin, originY: tileY - margin,
+                    width: coreWidth + 2 * margin, height: coreHeight + 2 * margin
+                ) else {
+                    finishedTiles += 1
+                    continue
+                }
+                source.fillWindow(&window, from: color, size: size, originX: tileX - margin, originY: tileY - margin)
+                pending.append(PendingTile(
+                    originX: tileX, originY: tileY, width: coreWidth, height: coreHeight, window: window
+                ))
+                if pending.count >= batchSize { try flush() }
+            }
+        }
+        try flush()
     }
 
-    /// Returns RGBA bytes for a `size * scale` square output.
-    private func predict(window: [UInt8]) throws -> [UInt8] {
-        let feature = usesImageIO ? try imageFeature(from: window) : try arrayFeature(from: window)
-        let provider = try MLDictionaryFeatureProvider(dictionary: [inputName: feature])
-        let prediction = try model.prediction(from: provider)
-        guard let value = prediction.featureValue(for: outputName) else { throw CocoaError(.fileReadUnknown) }
-        return try usesImageIO ? imageOutput(from: value) : arrayOutput(from: value)
+    private struct PendingTile {
+        let originX: Int, originY: Int, width: Int, height: Int
+        let window: [UInt8]
+    }
+
+    /// Returns RGBA bytes, `size * scale` square, for each window, in order.
+    private func predict(windows: [[UInt8]]) throws -> [[UInt8]] {
+        let providers = try windows.map { window -> MLDictionaryFeatureProvider in
+            let feature = usesImageIO ? try imageFeature(from: window) : try arrayFeature(from: window)
+            return try MLDictionaryFeatureProvider(dictionary: [inputName: feature])
+        }
+        let predictions: [MLFeatureProvider]
+        if providers.count == 1 {
+            predictions = try [model.prediction(from: providers[0])]
+        } else {
+            let input = MLArrayBatchProvider(array: providers)
+            let batch = try model.predictions(from: input, options: MLPredictionOptions())
+            predictions = (0 ..< batch.count).map { batch.features(at: $0) }
+        }
+        return try predictions.map { prediction in
+            guard let value = prediction.featureValue(for: outputName) else { throw CocoaError(.fileReadUnknown) }
+            return try usesImageIO ? imageOutput(from: value) : arrayOutput(from: value)
+        }
     }
 
     private var outputSize: Int { inputSize * Self.scale }

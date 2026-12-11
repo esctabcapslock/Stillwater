@@ -189,6 +189,8 @@ final class WallpaperLibrary: ObservableObject {
     @Published private(set) var thumbnailGeneration = 0
     @Published private(set) var spineFrameRate = SpineRenderingSettings.frameRate
     @Published private(set) var spineUpscaleComputeUnits = SpineRenderingSettings.upscaleComputeUnits
+    @Published private(set) var spineUpscaleBatchSize = SpineRenderingSettings.upscaleBatchSize
+    @Published private(set) var spineUpscaleProgressive = SpineRenderingSettings.upscaleProgressive
     @Published var errorMessage: String?
 
     private let storageURL: URL
@@ -914,6 +916,18 @@ final class WallpaperLibrary: ObservableObject {
         spineUpscaleComputeUnits = units
         UserDefaults.standard.set(units.rawValue, forKey: SpineRenderingSettings.computeUnitsKey)
         if case .model = spineUpscaleMode { refreshSpineRendering() }
+    }
+
+    func setSpineUpscaleBatchSize(_ size: Int) {
+        guard spineUpscaleBatchSize != size else { return }
+        spineUpscaleBatchSize = size
+        UserDefaults.standard.set(size, forKey: SpineRenderingSettings.batchSizeKey)
+    }
+
+    func setSpineUpscaleProgressive(_ enabled: Bool) {
+        guard spineUpscaleProgressive != enabled else { return }
+        spineUpscaleProgressive = enabled
+        UserDefaults.standard.set(enabled, forKey: SpineRenderingSettings.progressiveKey)
     }
 
     func setSpineUpscaleMode(_ mode: SpineUpscaleMode) {

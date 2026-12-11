@@ -143,6 +143,7 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
             ? lobbyProfile?.defaultAnimationName ?? petInteraction.idleAnimation
             : animation
         var controllerIsInitialized = false
+        let firstFrame = FirstFrameSignal()
         let controller = Spine.SpineController(onInitialized: { controller in
             controllerIsInitialized = true
             controller.animationStateData.defaultMix = lobbyProfile == nil ? 0.25 : Self.profileDefaultMix
@@ -351,7 +352,7 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
                     petEntry.mixDuration = 0.25
                 }
             }
-        })
+        }, onAfterPaint: { _ in firstFrame.markDrawn() })
         let bounds = SpineViewport(
             size: viewportSize
         )
@@ -403,6 +404,7 @@ private struct Spine42RuntimeAdapter: SpineRuntimeAdapter {
             cameraBounds: cameraBounds,
             background: background
         )
+        host.firstFrame = firstFrame
         onTouchProbe = { hit in
             let area = hit.radius > 0 ? "circle r\(Int(hit.radius))" : "Spine bounding box"
             host.updateTouchResult(
@@ -707,6 +709,7 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
             ? lobbyProfile?.defaultAnimationName ?? petInteraction.idleAnimation
             : animation
         var controllerIsInitialized = false
+        let firstFrame = FirstFrameSignal()
         let controller = SpineiOS.SpineController(onInitialized: { controller in
             controllerIsInitialized = true
             controller.animationStateData.defaultMix = lobbyProfile == nil ? 0.25 : Self.profileDefaultMix
@@ -939,7 +942,7 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
                     petEntry.setMixDuration = 0.25
                 }
             }
-        })
+        }, onAfterPaint: { _ in firstFrame.markDrawn() })
         let bounds = SpineViewport(
             size: viewportSize
         )
@@ -990,6 +993,7 @@ private struct Spine43RuntimeAdapter: SpineRuntimeAdapter {
             cameraBounds: cameraBounds,
             background: background
         )
+        host.firstFrame = firstFrame
         onTouchProbe = { hit in
             let area = hit.radius > 0 ? "circle r\(Int(hit.radius))" : "Spine bounding box"
             host.updateTouchResult(

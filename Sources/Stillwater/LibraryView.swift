@@ -150,27 +150,27 @@ struct LibraryView: View {
         }
     }
 
-    /// A slim status strip that only appears while there is something to report.
+    /// A slim status strip that only appears while there is something to report. On a narrow window the
+    /// notices move to their own line so the playback bar keeps the full width.
     @ViewBuilder
     private var statusBar: some View {
         let showsUpscale = library.spineUpscaleStatus != .off
         if showsUpscale || library.spineInteractionEnabled || library.activeWallpaperID != nil {
-            HStack(spacing: 16) {
-                SpineUpscaleStatusLabel(status: library.spineUpscaleStatus)
-                PlaybackBar(
-                    position: { library.playbackPosition },
-                    seek: { library.seekPlayback(to: $0) },
-                    isPaused: { library.isPlaybackPaused },
-                    setPaused: { library.setPlaybackPaused($0) }
-                )
-                .frame(maxWidth: .infinity)
-                if library.spineInteractionEnabled {
-                    Label(
-                        library.isSpineDragging ? "Dragging" : "Hold and drag on the desktop",
-                        systemImage: library.isSpineDragging ? "hand.draw.fill" : "hand.draw"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) {
+                    upscaleStatus.fixedSize(horizontal: true, vertical: false)
+                    playbackBar.frame(minWidth: 260, maxWidth: .infinity)
+                    interactionHint.fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    if showsUpscale || library.spineInteractionEnabled {
+                        HStack(spacing: 16) {
+                            upscaleStatus
+                            Spacer(minLength: 0)
+                            interactionHint
+                        }
+                    }
+                    playbackBar
                 }
             }
             .lineLimit(1)
@@ -178,6 +178,31 @@ struct LibraryView: View {
             .padding(.vertical, 8)
             .background(.bar)
             .overlay(alignment: .top) { Divider() }
+        }
+    }
+
+    private var upscaleStatus: some View {
+        SpineUpscaleStatusLabel(status: library.spineUpscaleStatus)
+    }
+
+    private var playbackBar: some View {
+        PlaybackBar(
+            position: { library.playbackPosition },
+            seek: { library.seekPlayback(to: $0) },
+            isPaused: { library.isPlaybackPaused },
+            setPaused: { library.setPlaybackPaused($0) }
+        )
+    }
+
+    @ViewBuilder
+    private var interactionHint: some View {
+        if library.spineInteractionEnabled {
+            Label(
+                library.isSpineDragging ? "Dragging" : "Hold and drag on the desktop",
+                systemImage: library.isSpineDragging ? "hand.draw.fill" : "hand.draw"
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
     }
 

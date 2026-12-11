@@ -8,6 +8,9 @@ enum SpineRenderingSettings {
     static let upscaleModeKey = "Stillwater.spineUpscaleMode"
     static let computeUnitsKey = "Stillwater.spineUpscaleComputeUnits"
     static let frameRateKey = "Stillwater.spineFrameRate"
+    static let batchSizeKey = "Stillwater.spineUpscaleBatchSize"
+    static let progressiveKey = "Stillwater.spineUpscaleProgressive"
+    static let batchSizes = [1, 2, 4, 8]
     static let frameRates = [15, 24, 30, 60]
 
     static var antialiasingEnabled: Bool {
@@ -27,6 +30,17 @@ enum SpineRenderingSettings {
     static var upscaleComputeUnits: SpineUpscaleComputeUnits {
         SpineUpscaleComputeUnits(rawValue: UserDefaults.standard.string(forKey: computeUnitsKey) ?? "")
             ?? .neuralEngine
+    }
+
+    /// How many tiles one Core ML call processes. Larger batches cut per-call overhead and use more memory.
+    static var upscaleBatchSize: Int {
+        let value = UserDefaults.standard.integer(forKey: batchSizeKey)
+        return batchSizes.contains(value) ? value : 4
+    }
+
+    /// Whether the desktop swaps in each model-upscaled page as soon as it finishes.
+    static var upscaleProgressive: Bool {
+        UserDefaults.standard.object(forKey: progressiveKey) as? Bool ?? true
     }
 
     /// The MSAA sample count to request, or 1 when anti-aliasing is off or unsupported.
@@ -211,7 +225,24 @@ private struct SpineSettingsView: View {
                 )) {
                     ForEach(SpineUpscaleComputeUnits.allCases) { Text($0.displayName).tag($0) }
                 }
+                Picker("Tiles per batch", selection: Binding(
+                    get: { library.spineUpscaleBatchSize },
+                    set: { library.setSpineUpscaleBatchSize($0) }
+                )) {
+                    ForEach(SpineRenderingSettings.batchSizes, id: \.self) { Text("\($0)").tag($0) }
+                }
+                Toggle("Show each page as it finishes", isOn: Binding(
+                    get: { library.spineUpscaleProgressive },
+                    set: { library.setSpineUpscaleProgressive($0) }
+                ))
                 SpineUpscaleStatusLabel(status: library.spineUpscaleStatus)
+                Text(
+                    "Batches send several tiles to the model at once; larger values may be faster but use more "
+                        + "memory. Showing pages early reloads the wallpaper after each page of a multi-page "
+                        + "atlas, with pages still waiting shown at plain 4x enlargement."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
                 Text(
                     "Resizes atlas pages each time the wallpaper is applied and keeps nothing between launches. "
                         + "Sharper on large displays; larger factors take longer to apply. "

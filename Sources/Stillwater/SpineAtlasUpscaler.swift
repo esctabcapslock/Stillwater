@@ -84,6 +84,7 @@ struct PremultipliedImage {
     }
 
     func writePNG(to url: URL) throws {
+        let partial = url.deletingLastPathComponent().appendingPathComponent(".partial-\(url.lastPathComponent)")
         var copy = bytes
         let image: CGImage? = copy.withUnsafeMutableBytes { buffer in
             CGContext(
@@ -92,10 +93,16 @@ struct PremultipliedImage {
             )?.makeImage()
         }
         guard let image,
-              let target = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+              let target = CGImageDestinationCreateWithURL(partial as CFURL, UTType.png.identifier as CFString, 1, nil)
         else { throw CocoaError(.fileWriteUnknown) }
         CGImageDestinationAddImage(target, image, nil)
         guard CGImageDestinationFinalize(target) else { throw CocoaError(.fileWriteUnknown) }
+        // A page may be reloaded while a later one is written, so a page must never be seen half-written.
+        if FileManager.default.fileExists(atPath: url.path) {
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: partial)
+        } else {
+            try FileManager.default.moveItem(at: partial, to: url)
+        }
     }
 
     func hasVisiblePixels(originX: Int, originY: Int, width rectWidth: Int, height rectHeight: Int) -> Bool {
@@ -218,14 +225,16 @@ enum SpineAtlasUpscaler {
     static func resolvedAtlas(
         _ atlasURL: URL,
         cancellation: UpscaleCancellation = UpscaleCancellation(),
-        progress: @escaping @Sendable (Double) -> Void = { _ in }
+        progress: @escaping @Sendable (Double) -> Void = { _ in },
+        pageFinished: (@Sendable (URL) -> Void)? = nil
     ) async -> Resolution {
         let mode = SpineRenderingSettings.upscaleMode
         guard mode != .off else { return Resolution(url: atlasURL, failure: nil) }
         return await Task.detached(priority: .userInitiated) {
             do {
                 let url = try makeUpscaledAtlas(
-                    for: atlasURL, mode: mode, cancellation: cancellation, progress: progress
+                    for: atlasURL, mode: mode, cancellation: cancellation,
+                    progress: progress, pageFinished: pageFinished
                 )
                 return Resolution(url: url, failure: nil)
             } catch is CancellationError {
@@ -241,7 +250,8 @@ enum SpineAtlasUpscaler {
         for atlasURL: URL,
         mode: SpineUpscaleMode,
         cancellation: UpscaleCancellation,
-        progress: (Double) -> Void
+        progress: (Double) -> Void,
+        pageFinished: (@Sendable (URL) -> Void)?
     ) throws -> URL {
         lock.lock()
         defer { lock.unlock() }
@@ -255,17 +265,7 @@ enum SpineAtlasUpscaler {
         let directory = temporaryRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let outputAtlas = directory.appendingPathComponent(atlasURL.lastPathComponent)
 
-        var tileUpscaler: CoreMLTileUpscaler?
-        if case let .model(id) = mode {
-            guard let model = UpscaleModelCatalog.model(id: id),
-                  let compiled = UpscaleModelStore.compiledModelURL(for: id)
-            else { throw CocoaError(.fileNoSuchFile) }
-            tileUpscaler = try CoreMLTileUpscaler(
-                compiledModelURL: compiled,
-                inputSize: model.inputSize,
-                computeUnits: SpineRenderingSettings.upscaleComputeUnits.mlComputeUnits
-            )
-        }
+        let tileUpscaler = try makeTileUpscaler(for: mode)
 
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         activeLock.lock()
@@ -277,6 +277,18 @@ enum SpineAtlasUpscaler {
             activeLock.unlock()
         }
         do {
+            // With early display, every page is enlarged first so the atlas is consistent after each page.
+            let showsEarly = tileUpscaler != nil && pageNames.count > 1 && pageFinished != nil
+                && SpineRenderingSettings.upscaleProgressive
+            let rewritten = rewrite(atlasText, factor: mode.factor)
+            if showsEarly {
+                for name in pageNames {
+                    try cancellation.check()
+                    let page = try PremultipliedImage.load(from: sourceDirectory.appendingPathComponent(name))
+                    try page.lanczos(factor: mode.factor).writePNG(to: directory.appendingPathComponent(name))
+                }
+                try rewritten.write(to: outputAtlas, atomically: true, encoding: .utf8)
+            }
             let pageCount = Double(pageNames.count)
             for (index, name) in pageNames.enumerated() {
                 try cancellation.check()
@@ -287,13 +299,27 @@ enum SpineAtlasUpscaler {
                 }
                 try result.writePNG(to: directory.appendingPathComponent(name))
                 progress(Double(index + 1) / pageCount)
+                if showsEarly, index < pageNames.count - 1 { pageFinished?(outputAtlas) }
             }
-            try rewrite(atlasText, factor: mode.factor).write(to: outputAtlas, atomically: true, encoding: .utf8)
+            try rewritten.write(to: outputAtlas, atomically: true, encoding: .utf8)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
         }
         return outputAtlas
+    }
+
+    private static func makeTileUpscaler(for mode: SpineUpscaleMode) throws -> CoreMLTileUpscaler? {
+        guard case let .model(id) = mode else { return nil }
+        guard let model = UpscaleModelCatalog.model(id: id),
+              let compiled = UpscaleModelStore.compiledModelURL(for: id)
+        else { throw CocoaError(.fileNoSuchFile) }
+        return try CoreMLTileUpscaler(
+            compiledModelURL: compiled,
+            inputSize: model.inputSize,
+            computeUnits: SpineRenderingSettings.upscaleComputeUnits.mlComputeUnits,
+            batchSize: SpineRenderingSettings.upscaleBatchSize
+        )
     }
 
     /// Page names are the unindented lines without a colon that start a block.
