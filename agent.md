@@ -9,3 +9,8 @@
 - Never commit identifying developer information, including personal usernames, home-directory paths, machine-specific paths, or other identifying details.
 - When committing, add a `Co-Authored-By` trailer for every agent that contributed to the change (for example, `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`). Keep the subject and body within 150 characters; the trailers do not count toward that limit.
 - Prefer native Swift, SwiftUI, AppKit, AVFoundation, and Metal APIs. Avoid external dependencies unless a concrete requirement cannot be met with system frameworks.
+- Run Codex for this project with:
+
+  ```sh
+  codex --sandbox workspace-write --ask-for-approval on-request
+  ```

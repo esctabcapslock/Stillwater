@@ -429,30 +429,29 @@ extension DesktopWallpaperManager {
         atlasURL: URL,
         backgroundAtlasURL: URL? = nil
     ) async throws -> [NSScreen: DesktopSpineWindow]? {
+        // The files are read once; every display gets its own scene, camera and view from the same assets.
+        let assets = try await request.adapter.loadAssets(
+            atlasURL: atlasURL,
+            skeletonURL: request.skeletonURL,
+            lobbyProfile: request.lobbyProfile,
+            backgroundAtlasURL: backgroundAtlasURL
+        )
+        guard pendingSpineLoadID == request.requestID else { return nil }
         var created: [NSScreen: DesktopSpineWindow] = [:]
         for screen in NSScreen.screens {
-            let runtimeView = try await request.adapter.makeView(
-                atlasURL: atlasURL,
+            let runtimeView = try request.adapter.makeView(
+                assets: assets,
                 skeletonURL: request.skeletonURL,
                 placement: request.placement,
                 viewportSize: screen.frame.size,
                 animation: request.animation,
                 showsPointerMarker: spineDebugMode,
                 debugOverlayEnabled: spineDebugMode,
-                lobbyProfile: request.lobbyProfile,
-                backgroundAtlasURL: backgroundAtlasURL
+                lobbyProfile: request.lobbyProfile
             )
-            guard pendingSpineLoadID == request.requestID else {
-                created.values.forEach { $0.close() }
-                return nil
-            }
             let window = DesktopSpineWindow(screen: screen, content: runtimeView.view)
             window.ignoresMouseEvents = true
             created[screen] = window
-        }
-        guard pendingSpineLoadID == request.requestID else {
-            created.values.forEach { $0.close() }
-            return nil
         }
         return created
     }

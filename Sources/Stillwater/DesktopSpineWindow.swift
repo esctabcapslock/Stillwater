@@ -1,20 +1,67 @@
 import AppKit
 
+/// Everything loaded from disk for one character, shared by the views of every display.
+@MainActor
+struct SpineRuntimeAssets {
+    let character: any SpineRigAsset
+    let background: (any SpineRigAsset)?
+}
+
 @MainActor
 protocol SpineRuntimeAdapter {
     var runtimeVersion: String { get }
-    // swiftlint:disable:next function_parameter_count
-    func makeView(
+
+    /// Loads the character and, when the profile names one, its background. Done once, then used for every view.
+    func loadAssets(
         atlasURL: URL,
+        skeletonURL: URL,
+        lobbyProfile: LobbyInteractionProfile?,
+        backgroundAtlasURL: URL?
+    ) async throws -> SpineRuntimeAssets
+
+    /// Builds one view from loaded assets. Each view has its own pose, tracks and camera.
+    func makeView( // swiftlint:disable:this function_parameter_count
+        assets: SpineRuntimeAssets,
         skeletonURL: URL,
         placement: SpinePlacement,
         viewportSize: CGSize,
         animation: String,
         showsPointerMarker: Bool,
         debugOverlayEnabled: Bool,
-        lobbyProfile: LobbyInteractionProfile?,
-        backgroundAtlasURL: URL?
-    ) async throws -> SpineRuntimeView
+        lobbyProfile: LobbyInteractionProfile?
+    ) throws -> SpineRuntimeView
+}
+
+extension SpineRuntimeAdapter {
+    /// Loads the files and builds a single view, for previews and thumbnails.
+    func makeView(
+        atlasURL: URL,
+        skeletonURL: URL,
+        placement: SpinePlacement,
+        viewportSize: CGSize,
+        animation: String = "",
+        showsPointerMarker: Bool = false,
+        debugOverlayEnabled: Bool = false,
+        lobbyProfile: LobbyInteractionProfile? = nil,
+        backgroundAtlasURL: URL? = nil
+    ) async throws -> SpineRuntimeView {
+        let assets = try await loadAssets(
+            atlasURL: atlasURL,
+            skeletonURL: skeletonURL,
+            lobbyProfile: lobbyProfile,
+            backgroundAtlasURL: backgroundAtlasURL
+        )
+        return try makeView(
+            assets: assets,
+            skeletonURL: skeletonURL,
+            placement: placement,
+            viewportSize: viewportSize,
+            animation: animation,
+            showsPointerMarker: showsPointerMarker,
+            debugOverlayEnabled: debugOverlayEnabled,
+            lobbyProfile: lobbyProfile
+        )
+    }
 }
 
 struct SpineAnimationInfo: Codable, Equatable, Identifiable {
@@ -31,7 +78,6 @@ struct SpineAnimationMetadata {
 
 struct SpinePetInteraction {
     let petAnimation: String?
-    let petEndAnimation: String?
     let idleAnimation: String
 
     init(animations: [SpineAnimationInfo], selectedAnimation: String) {
@@ -41,7 +87,6 @@ struct SpinePetInteraction {
         let animatedPet = petCandidates.first { $0.0.duration > 0.05 }
         let selectedPet = animatedPet ?? endCandidate ?? petCandidates.first
         petAnimation = selectedPet?.0.name
-        petEndAnimation = selectedPet?.0.name == endCandidate?.0.name ? nil : endCandidate?.0.name
         idleAnimation = animations.first { $0.name == selectedAnimation }?.name
             ?? normalized.first { $0.1.contains("idle") }?.0.name
             ?? selectedAnimation
@@ -57,8 +102,8 @@ struct SpineRuntimeView {
 enum SpineRuntimeRegistry {
     static func adapter(for skeletonURL: URL) throws -> any SpineRuntimeAdapter {
         switch try SpineFileDiagnostics.runtimeFamily(at: skeletonURL) {
-        case "4.2": Spine42RuntimeAdapter()
-        case "4.3": Spine43RuntimeAdapter()
+        case "4.2": SpineRigAdapter<Spine42Backend>()
+        case "4.3": SpineRigAdapter<Spine43Backend>()
         case let version:
             throw SpineVersionMismatch(
                 message: "No Spine runtime is registered for export version \(version ?? "unknown").",
@@ -142,6 +187,9 @@ struct SpineViewport {
 
 @MainActor
 final class DesktopSpineWindow: NSWindow {
+    /// Only touched on the main thread (init, close) and in deinit, when nothing else can reach the window.
+    private nonisolated(unsafe) var occlusionObserver: NSObjectProtocol?
+
     init(screen: NSScreen, content: NSView) {
         super.init(
             contentRect: screen.frame,
@@ -161,10 +209,27 @@ final class DesktopSpineWindow: NSWindow {
         content.frame = NSRect(origin: .zero, size: screen.frame.size)
         content.autoresizingMask = [.width, .height]
         contentView = content
-        NotificationCenter.default.addObserver(
+        occlusionObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: self, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateRenderingPause() }
+        }
+    }
+
+    deinit {
+        removeOcclusionObserver()
+    }
+
+    override func close() {
+        // A closed window stops listening now rather than whenever it is finally deallocated.
+        removeOcclusionObserver()
+        super.close()
+    }
+
+    private nonisolated func removeOcclusionObserver() {
+        if let token = occlusionObserver {
+            NotificationCenter.default.removeObserver(token)
+            occlusionObserver = nil
         }
     }
 

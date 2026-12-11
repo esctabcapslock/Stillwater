@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "StillwaterSpineMetal", type: .dynamic, targets: ["StillwaterSpineMetal"])
     ],
     targets: [
-        .target(name: "StillwaterSpineMetal")
+        .target(name: "StillwaterSpineMetal"),
+        .testTarget(name: "StillwaterSpineMetalTests", dependencies: ["StillwaterSpineMetal"])
     ]
 )

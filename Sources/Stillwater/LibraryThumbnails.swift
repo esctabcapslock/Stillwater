@@ -50,6 +50,11 @@ struct VideoThumbnail: View {
             .onDisappear {
                 isOnScreen = false
                 hoverTask?.cancel()
+                // Decoded thumbnails are large; a tile that scrolled away keeps none of them. They are loaded
+                // again by `task` when the tile reappears.
+                thumbnailView = nil
+                image = nil
+                hoverImage = nil
                 guard kind.isSpine else { return }
                 spineView = nil
                 releaseSpinePreview()
@@ -62,12 +67,13 @@ struct VideoThumbnail: View {
                 }
             }
             .task(id: taskID) {
+                // A tile that scrolled away meanwhile must not store what it finished loading.
                 if kind.isSpine {
-                    if let stored = await spineThumbnail() {
-                        thumbnailView = StaticSpineImageView(image: stored)
-                    }
-                } else if let url, let cgImage = await VideoFrameSelector.representativeFrame(for: url) {
-                    image = NSImage(cgImage: cgImage, size: .zero)
+                    let stored = await spineThumbnail()
+                    if let stored, !Task.isCancelled { thumbnailView = StaticSpineImageView(image: stored) }
+                } else if let url {
+                    let frame = await VideoFrameSelector.representativeFrame(for: url)
+                    if let frame, !Task.isCancelled { image = NSImage(cgImage: frame, size: .zero) }
                 }
             }
         }

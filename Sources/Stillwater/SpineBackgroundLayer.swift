@@ -1,6 +1,4 @@
 import AppKit
-import StillwaterSpine42
-import StillwaterSpine43
 
 extension LobbyInteractionProfile {
     /// A background exported as its own skeleton beside the character (a second `.skel`), named by the
@@ -26,41 +24,13 @@ extension LobbyInteractionProfile {
 enum SpineBackgroundLayer {
     private static let animationName = "Idle_01"
 
-    static func make42(files: (skeleton: URL, atlas: URL), camera: CGRect) async throws -> NSView {
-        let asset = try await StillwaterSpine42.SpineAsset.load(
-            atlasURL: files.atlas,
-            skeletonURL: files.skeleton,
-            blendSpace: .linear
-        )
-        let controller = StillwaterSpine42.SpineSceneController(
-            instance: StillwaterSpine42.SpineInstance(asset: asset),
-            visibleRegion: camera
-        )
-        controller.on(.prepare) { controller in
-            guard let animation = controller.animation(named: animationName) ?? controller.animations.first else {
-                return
-            }
-            controller.playback.play(animation, track: 0, loop: true)
+    static func make(asset: any SpineRigAsset, camera: CGRect) throws -> NSView {
+        let scene = asset.makeScene()
+        scene.visibleRegion = camera
+        scene.on(.prepare) { scene in
+            guard let name = scene.animation(named: animationName)?.name ?? scene.animations.first?.name else { return }
+            scene.play(name, track: 0, loop: true)
         }
-        return try SpineRenderingSettings.makeView(controller: controller)
-    }
-
-    static func make43(files: (skeleton: URL, atlas: URL), camera: CGRect) async throws -> NSView {
-        let asset = try await StillwaterSpine43.SpineAsset.load(
-            atlasURL: files.atlas,
-            skeletonURL: files.skeleton,
-            blendSpace: .linear
-        )
-        let controller = StillwaterSpine43.SpineSceneController(
-            instance: StillwaterSpine43.SpineInstance(asset: asset),
-            visibleRegion: camera
-        )
-        controller.on(.prepare) { controller in
-            guard let animation = controller.animation(named: animationName) ?? controller.animations.first else {
-                return
-            }
-            controller.playback.play(animation, track: 0, loop: true)
-        }
-        return try SpineRenderingSettings.makeView(controller: controller)
+        return try SpineRenderingSettings.makeView(controller: scene)
     }
 }

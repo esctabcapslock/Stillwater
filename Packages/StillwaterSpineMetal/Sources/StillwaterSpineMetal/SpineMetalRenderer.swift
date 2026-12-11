@@ -10,7 +10,7 @@ final class SpineMetalRenderer {
     private static let framesInFlight = 3
 
     let device: MTLDevice
-    private let library: MTLLibrary
+    let library: MTLLibrary
     private let sampler: MTLSamplerState
     private var pipelines: SpinePipelines?
     private var buffers: [MTLBuffer?]
@@ -19,7 +19,7 @@ final class SpineMetalRenderer {
 
     init(device: MTLDevice) throws {
         self.device = device
-        library = try device.makeLibrary(source: SpineShaderSource.code, options: nil)
+        library = try SpineShaderLibrary.library(for: device)
         let samplerDescriptor = MTLSamplerDescriptor()
         samplerDescriptor.minFilter = .linear
         samplerDescriptor.magFilter = .linear

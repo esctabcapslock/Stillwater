@@ -63,13 +63,12 @@ struct PremultipliedImage {
 
     /// Lanczos resampling in premultiplied space avoids dark halos around transparent edges.
     func lanczos(factor: Int) throws -> PremultipliedImage {
-        var input = bytes
         var output = PremultipliedImage(width: width * factor, height: height * factor, bytes: [])
         output.bytes = [UInt8](repeating: 0, count: output.width * output.height * 4)
-        try input.withUnsafeMutableBytes { inBytes in
+        try bytes.withUnsafeBytes { inBytes in
             try output.bytes.withUnsafeMutableBytes { outBytes in
                 var src = vImage_Buffer(
-                    data: inBytes.baseAddress, height: vImagePixelCount(height),
+                    data: UnsafeMutableRawPointer(mutating: inBytes.baseAddress), height: vImagePixelCount(height),
                     width: vImagePixelCount(width), rowBytes: width * 4
                 )
                 var dst = vImage_Buffer(
@@ -85,18 +84,22 @@ struct PremultipliedImage {
 
     func writePNG(to url: URL) throws {
         let partial = url.deletingLastPathComponent().appendingPathComponent(".partial-\(url.lastPathComponent)")
-        var copy = bytes
-        let image: CGImage? = copy.withUnsafeMutableBytes { buffer in
-            CGContext(
-                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                space: PremultipliedImage.colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            )?.makeImage()
+        // The page is encoded straight from its own bytes: the context only reads them, and the encoded file is
+        // complete before the closure ends, so nothing keeps pointing at the buffer.
+        let written = bytes.withUnsafeBytes { buffer -> Bool in
+            guard let image = CGContext(
+                      data: UnsafeMutableRawPointer(mutating: buffer.baseAddress), width: width, height: height,
+                      bitsPerComponent: 8, bytesPerRow: width * 4, space: PremultipliedImage.colorSpace,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  )?.makeImage(),
+                  let target = CGImageDestinationCreateWithURL(
+                      partial as CFURL, UTType.png.identifier as CFString, 1, nil
+                  )
+            else { return false }
+            CGImageDestinationAddImage(target, image, nil)
+            return CGImageDestinationFinalize(target)
         }
-        guard let image,
-              let target = CGImageDestinationCreateWithURL(partial as CFURL, UTType.png.identifier as CFString, 1, nil)
-        else { throw CocoaError(.fileWriteUnknown) }
-        CGImageDestinationAddImage(target, image, nil)
-        guard CGImageDestinationFinalize(target) else { throw CocoaError(.fileWriteUnknown) }
+        guard written else { throw CocoaError(.fileWriteUnknown) }
         // A page may be reloaded while a later one is written, so a page must never be seen half-written.
         if FileManager.default.fileExists(atPath: url.path) {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: partial)
@@ -130,13 +133,14 @@ struct PremultipliedImage {
             }
         }
         for _ in 0 ..< passes {
-            let previous = filled
+            // Pixels filled during a pass only count as neighbors in the next one.
+            var newlyFilled: [Int] = []
             for row in 0 ..< height {
-                for column in 0 ..< width where !previous[row * width + column] {
+                for column in 0 ..< width where !filled[row * width + column] {
                     var sum = (0, 0, 0), count = 0
                     for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
                         let nx = column + dx, ny = row + dy
-                        guard nx >= 0, ny >= 0, nx < width, ny < height, previous[ny * width + nx] else { continue }
+                        guard nx >= 0, ny >= 0, nx < width, ny < height, filled[ny * width + nx] else { continue }
                         let src = (ny * width + nx) * 4
                         sum.0 += Int(color[src]); sum.1 += Int(color[src + 1]); sum.2 += Int(color[src + 2])
                         count += 1
@@ -145,9 +149,10 @@ struct PremultipliedImage {
                     let dst = (row * width + column) * 4
                     color[dst] = UInt8(sum.0 / count); color[dst + 1] = UInt8(sum.1 / count)
                     color[dst + 2] = UInt8(sum.2 / count)
-                    filled[row * width + column] = true
+                    newlyFilled.append(row * width + column)
                 }
             }
+            for index in newlyFilled { filled[index] = true }
         }
         return color
     }
