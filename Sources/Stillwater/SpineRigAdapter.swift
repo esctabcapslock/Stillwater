@@ -63,6 +63,7 @@ struct SpineRigAdapter<Backend: SpineSceneBackend>: SpineRuntimeAdapter {
         var onTouchProbe: ((SpineTouchHit) -> Void)?
         var onProfileProbe: ((Bool, String, [SpineColliderDebugShape]) -> Void)?
         var onRigTargetProbe: ((CGPoint?, String) -> Void)?
+        var showsDebugOutput: () -> Bool = { false }
         let interactionTargetName = metadata.interactionTargetBone
         let requestedAnimation = animation.isEmpty
             ? interaction?.defaultAnimationName ?? petInteraction.idleAnimation
@@ -102,7 +103,11 @@ struct SpineRigAdapter<Backend: SpineSceneBackend>: SpineRuntimeAdapter {
         }
         scene.on(.settled) { scene in
             if let runner {
-                let probe = runner.settle(scene: scene, showsTarget: debugOverlayEnabled)
+                let probe = runner.settle(
+                    scene: scene,
+                    showsTarget: debugOverlayEnabled,
+                    debug: showsDebugOutput()
+                )
                 onRigTargetProbe?(probe.targetPoint, probe.targetDetail)
                 onProfileProbe?(probe.hit, probe.label, probe.overlays)
                 return
@@ -161,6 +166,7 @@ struct SpineRigAdapter<Backend: SpineSceneBackend>: SpineRuntimeAdapter {
                 }
             )
         }
+        showsDebugOutput = { [weak host] in host?.showsDebugOutput ?? false }
         onRigTargetProbe = { [weak host] point, detail in
             host?.updateRigTargetMarker(at: point, detail: detail)
         }
@@ -176,7 +182,8 @@ struct SpineRigAdapter<Backend: SpineSceneBackend>: SpineRuntimeAdapter {
                 let duration = Double(entry.animationEnd - entry.animationStart)
                 guard duration > 0 else { return nil }
                 let time = Double(entry.trackTime)
-                return (entry.loop ? time.truncatingRemainder(dividingBy: duration) : min(time, duration), duration)
+                let position = entry.loop ? time.truncatingRemainder(dividingBy: duration) : min(time, duration)
+                return PlaybackPosition(time: position, duration: duration, loops: entry.loop)
             },
             seek: { [weak scene] time in
                 guard controllerIsInitialized, let scene else { return }

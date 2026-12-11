@@ -198,9 +198,8 @@ struct LibraryView: View {
 
     private var playbackBar: some View {
         PlaybackBar(
-            position: { library.playbackPosition },
+            clock: library.playbackClock,
             seek: { library.seekPlayback(to: $0) },
-            isPaused: { library.isPlaybackPaused },
             setPaused: { library.setPlaybackPaused($0) }
         )
     }

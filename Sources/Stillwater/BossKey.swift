@@ -165,6 +165,7 @@ extension WallpaperLibrary {
         guard active != isBossKeyActive else { return }
         isBossKeyActive = active
         desktopManager.setHiddenByBossKey(active)
+        playbackClock.resync()
         if active {
             NSApp.hide(nil)
             stopLockScreen(enabled: lockScreenVideoEnabled)

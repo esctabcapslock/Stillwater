@@ -1033,14 +1033,24 @@ final class WallpaperLibrary: ObservableObject {
         }
     }
 
-    var playbackPosition: (time: Double, duration: Double)? { desktopManager.playbackPosition }
+    var playbackPosition: PlaybackPosition? { desktopManager.playbackPosition }
 
-    func seekPlayback(to seconds: Double) { desktopManager.seekPlayback(to: seconds) }
+    /// Feeds the playback bar. It is separate from this object, so its ticks do not redraw the library window.
+    private(set) lazy var playbackClock = PlaybackClock(
+        read: { [weak self] in self?.desktopManager.playbackPosition },
+        paused: { [weak self] in self?.desktopManager.isPlaybackPaused ?? false }
+    )
+
+    func seekPlayback(to seconds: Double) {
+        desktopManager.seekPlayback(to: seconds)
+        playbackClock.jump(to: seconds)
+    }
 
     var isPlaybackPaused: Bool { desktopManager.isPlaybackPaused }
 
     func setPlaybackPaused(_ paused: Bool) {
         desktopManager.setPlaybackPaused(paused)
+        playbackClock.resync()
         objectWillChange.send()
     }
 

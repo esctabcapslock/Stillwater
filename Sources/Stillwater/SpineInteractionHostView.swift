@@ -19,7 +19,8 @@ protocol SpineDesktopPointerMarkerUpdating: AnyObject {
 
 /// Read and seek access to the current Spine animation, supplied by the runtime adapter.
 struct SpinePlaybackAccess {
-    let position: () -> (time: Double, duration: Double)?
+    /// Time and length of the current animation, and whether it loops.
+    let position: () -> PlaybackPosition?
     let seek: (Double) -> Void
 }
 
@@ -169,12 +170,17 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
         onPointerMove?(position.map(spinePoint(fromHostPoint:)), isPressed)
     }
 
+    /// True while the debug overlay is drawn. Nothing is prepared for it otherwise.
+    var showsDebugOutput: Bool { clickOverlay.debugMode }
+
     func updateTouchResult(hit: Bool, detail: String, outline: [CGPoint]) {
+        guard clickOverlay.debugMode else { return }
         clickOverlay.touchResult = (hit, detail)
         clickOverlay.touchOutline = outline.map(hostPoint(fromSpinePoint:))
     }
 
     func updateColliderOverlays(_ shapes: [SpineColliderDebugShape]) {
+        guard clickOverlay.debugMode else { return }
         clickOverlay.colliderOverlays = shapes.map { shape in
             SpineColliderDebugShape(
                 name: shape.name,
@@ -186,6 +192,7 @@ final class SpineInteractionHostView: NSView, SpineInteractionHostFeatures {
     }
 
     func updateRigTargetMarker(at point: CGPoint?, detail: String) {
+        guard clickOverlay.debugMode else { return }
         clickOverlay.rigTargetLocation = point.map(hostPoint(fromSpinePoint:))
         clickOverlay.rigTargetDetail = detail
     }

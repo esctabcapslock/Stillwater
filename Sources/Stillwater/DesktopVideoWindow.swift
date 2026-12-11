@@ -38,11 +38,12 @@ final class DesktopWallpaperWindow: NSWindow {
     override var canBecomeMain: Bool { false }
 
     /// Current position and length of the playing item in seconds, once the length is known.
-    var playbackPosition: (time: Double, duration: Double)? {
+    var playbackPosition: PlaybackPosition? {
         guard let item = player.currentItem else { return nil }
         let duration = item.duration.seconds
         guard duration.isFinite, duration > 0 else { return nil }
-        return (min(max(0, player.currentTime().seconds), duration), duration)
+        let elapsed = min(max(0, player.currentTime().seconds), duration)
+        return PlaybackPosition(time: elapsed, duration: duration, loops: true)
     }
 
     func setPaused(_ paused: Bool) {

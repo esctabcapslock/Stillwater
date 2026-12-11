@@ -225,7 +225,7 @@ final class DesktopWallpaperManager {
         }
     }
 
-    var playbackPosition: (time: Double, duration: Double)? {
+    var playbackPosition: PlaybackPosition? {
         for window in windows.values {
             if let video = window as? DesktopWallpaperWindow { return video.playbackPosition }
             if let host = window.contentView as? SpineInteractionHostView { return host.playback?.position() }

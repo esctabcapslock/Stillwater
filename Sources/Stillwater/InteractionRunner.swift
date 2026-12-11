@@ -95,7 +95,8 @@ final class InteractionRunner {
     // MARK: - Frame steps
 
     /// Decides what the pointer starts or ends. Runs once per frame after the pose is settled.
-    func settle(scene: any SpineRigScene, showsTarget: Bool) -> InteractionProbe {
+    /// `debug` is true only while the debug overlay is shown; then the label and outlines are prepared.
+    func settle(scene: any SpineRigScene, showsTarget: Bool, debug: Bool) -> InteractionProbe {
         let now = Date()
         let candidate = pointer.flatMap(frontmost(at:))
         // While a locked action plays only areas without a followed bone stay reachable, so hovering still shows them.
@@ -115,7 +116,7 @@ final class InteractionRunner {
             finishPress(scene: scene)
             releasePending = false
         }
-        return probe(scene: scene, reachable: reachable, showsTarget: showsTarget)
+        return probe(scene: scene, reachable: reachable, showsTarget: showsTarget, debug: debug)
     }
 
     private var wasPressedBefore = false
@@ -308,11 +309,18 @@ final class InteractionRunner {
 
     // MARK: - Debug probe
 
-    private func probe(scene: any SpineRigScene, reachable: Interaction?, showsTarget: Bool) -> InteractionProbe {
+    private func probe(
+        scene: any SpineRigScene,
+        reachable: Interaction?,
+        showsTarget: Bool,
+        debug: Bool
+    ) -> InteractionProbe {
         let current = hold?.interaction ?? reachable
-        let state = pressed ? "Selected" : "Hover"
         var result = InteractionProbe()
         result.hit = current != nil
+        // Without the debug overlay nothing reads the label or outlines, so they are not built every frame.
+        guard debug else { return result }
+        let state = pressed ? "Selected" : "Hover"
         let bone = current.flatMap(Self.followBone(of:))
         if let current, bone == nil {
             result.label = "\(state) · \(current.id)" + (isLocked ? " · talking" : "")
