@@ -148,6 +148,23 @@ struct Wallpaper: Identifiable, Codable, Equatable {
 @MainActor
 // swiftlint:disable:next type_body_length
 final class WallpaperLibrary: ObservableObject {
+    @Published private(set) var randomWallpaperEnabled =
+        UserDefaults.standard.bool(forKey: "Stillwater.randomWallpaperEnabled")
+    private static let randomWallpaperDelayKey = "Stillwater.randomWallpaperDelay"
+    static let randomWallpaperDelays = [0, 15, 30, 60, 120, 300, 600]
+    @Published private(set) var randomWallpaperDelay =
+        UserDefaults.standard.object(forKey: randomWallpaperDelayKey) as? Int ?? 60
+
+    func setRandomWallpaperDelay(_ seconds: Int) {
+        guard Self.randomWallpaperDelays.contains(seconds) else { return }
+        randomWallpaperDelay = seconds
+        UserDefaults.standard.set(seconds, forKey: Self.randomWallpaperDelayKey)
+    }
+
+    private var randomWallpaperTask: Task<Void, Never>?
+    private var wallpaperCoveredSince: ContinuousClock.Instant?
+    private var didRotateWhileCovered = false
+
     @Published private(set) var wallpapers: [Wallpaper] = []
     @Published private(set) var activeWallpaperID: UUID? {
         didSet {
@@ -349,6 +366,7 @@ final class WallpaperLibrary: ObservableObject {
             return
         }
         scanForMissingWallpapers()
+        updateRandomWallpaperTask()
         if let startup = startupWallpaper {
             apply(startup)
         }
@@ -965,6 +983,49 @@ final class WallpaperLibrary: ObservableObject {
             await previous?.value
             await service.removeAll()
         }
+    }
+
+    func setRandomWallpaperEnabled(_ enabled: Bool) {
+        guard randomWallpaperEnabled != enabled else { return }
+        randomWallpaperEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "Stillwater.randomWallpaperEnabled")
+        updateRandomWallpaperTask()
+    }
+
+    private func updateRandomWallpaperTask() {
+        randomWallpaperTask?.cancel()
+        randomWallpaperTask = nil
+        wallpaperCoveredSince = nil
+        didRotateWhileCovered = false
+        guard randomWallpaperEnabled else { return }
+        randomWallpaperTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard self != nil else { return }
+                self?.rotateWallpaperIfCovered()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    private func rotateWallpaperIfCovered() {
+        guard let activeWallpaperID, !isBossKeyActive,
+              desktopManager.isWallpaperMostlyCovered()
+        else {
+            wallpaperCoveredSince = nil
+            didRotateWhileCovered = false
+            return
+        }
+
+        guard !didRotateWhileCovered else { return }
+        let now = ContinuousClock.now
+        let coveredSince = wallpaperCoveredSince ?? now
+        wallpaperCoveredSince = coveredSince
+        guard now - coveredSince >= .seconds(randomWallpaperDelay),
+              let next = wallpapers.filter({ $0.id != activeWallpaperID && !isSourceMissing($0) }).randomElement()
+        else { return }
+
+        didRotateWhileCovered = true
+        apply(next)
     }
 
     func apply(_ wallpaper: Wallpaper) {

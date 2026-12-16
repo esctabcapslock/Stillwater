@@ -216,6 +216,26 @@ struct SettingsView: View {
 
     var body: some View {
         TabView {
+            Form {
+                Picker("Random wallpaper delay", selection: Binding(
+                    get: { library.randomWallpaperDelay },
+                    set: { library.setRandomWallpaperDelay($0) }
+                )) {
+                    ForEach(WallpaperLibrary.randomWallpaperDelays, id: \.self) { seconds in
+                        if seconds == 0 {
+                            Text("Immediately").tag(seconds)
+                        } else {
+                            Text(Duration.seconds(seconds).formatted(.units(allowed: [.minutes, .seconds])))
+                                .tag(seconds)
+                        }
+                    }
+                }
+                Text("The delay starts when the wallpaper is hidden or at least 90% covered on every display.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding()
+            .tabItem { Label("Desktop", systemImage: "desktopcomputer") }
             SpineSettingsView(library: library)
                 .tabItem { Label("Spine", systemImage: "figure.arms.open") }
             SoundSettingsView(library: library)

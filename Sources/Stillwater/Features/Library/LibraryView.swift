@@ -71,6 +71,13 @@ struct LibraryView: View {
                     Label("Lock Screen", systemImage: "lock.display")
                 }
                 .help("Play the active wallpaper on the lock screen. Details are in the settings.")
+                SidebarSwitchRow(isOn: Binding(
+                    get: { library.randomWallpaperEnabled },
+                    set: { library.setRandomWallpaperEnabled($0) }
+                )) {
+                    Label("Random Wallpaper", systemImage: "shuffle")
+                }
+                .help("Change to a random wallpaper while the desktop is covered. Set the delay in Desktop settings.")
                 UpscaleModePicker(library: library, stacked: true)
                 BossKeySidebarControls(library: library)
                 Button {

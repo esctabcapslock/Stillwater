@@ -37,6 +37,20 @@ enum ScreenCoverage {
 }
 
 extension DesktopWallpaperManager {
+    func isWallpaperMostlyCovered() -> Bool {
+        guard !windows.isEmpty else { return false }
+        let frames = ScreenCoverage.appWindowFrames()
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        return windows.allSatisfy { screen, window in
+            if !window.occlusionState.contains(.visible) { return true }
+            // Use the current work area so the menu bar and Dock do not count as exposed wallpaper.
+            let currentScreen = window.screen ?? screen
+            return ScreenCoverage.coveredFraction(
+                of: currentScreen.visibleFrame, windows: frames, primaryScreenHeight: primaryHeight
+            ) >= 0.9
+        }
+    }
+
     private static let coverageInterval: TimeInterval = 2
 
     /// Starts or stops the periodic check to match the settings, and restores the normal rate when it stops.
