@@ -96,7 +96,8 @@ final class SpineAdapterBehaviorTests: XCTestCase {
     /// Both versions frame a character without scene data by posing its first frame, then restore the setup pose,
     /// so the first real frame starts clean. Spineboy's hip moves in `run`, which makes a leftover pose visible.
     func testFallbackFramingLeavesTheSkeletonInItsSetupPose() async throws {
-        let backend = try XCTUnwrap(backends().last)
+        let availableBackends = try backends()
+        let backend = try XCTUnwrap(availableBackends.last)
         let asset = try await Spine43Backend.loadAsset(atlasURL: backend.atlas, skeletonURL: backend.skeleton)
         let setup = asset.makeScene()
         let setupHip = try XCTUnwrap(setup.bone(named: "hip")).localPosition
